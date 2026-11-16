@@ -411,6 +411,12 @@ die App startet im Verwaltungsbereich. Buchende brauchen das nicht, jeder Event-
 * **Passwörter:** scrypt (`node:crypto`, N=2^15, r=8, p=3) mit eingebetteten Parametern; alte Hashes werden beim
   nächsten Login automatisch erneuert. Mindestens 10 Zeichen, keine Zeichenklassen-Regeln, Abgleich gegen naheliegende
   Fälle – serverseitig geprüft, nicht nur per `minLength` im Browser.
+* **Gemeinsame Regeln der Suite:** `clientIp` (`app/lib/throttle.ts`) und `normalizeEmail` (`app/lib/form.ts`) sind nur
+  noch Aufrufe von `clientIpFrom` und `normalizeEmail` aus `suite-kit/web` (seit v0.17.0). „Pro IP“ heißt damit bei IPv6
+  pro /64 (ein Anschluss, nicht eine von 2^64 Adressen), und eine E-Mail-Adresse ist genau eine nackte Adresse –
+  Schreibweisen wie `<a@b.de>` oder `a@b.de;`, die der Mailversand an dasselbe Postfach zustellt, werden abgelehnt.
+  `tests/unit/suite-rules.test.ts` lässt die Regelsammlung `suite-kit/rules` gegen diese Funktionen laufen: Kommt aus
+  dem Audit eines anderen Tools eine Regel dazu, wird sie hier nach dem Update von suite-kit von selbst rot.
 * **Passwort-Raten:** Drosselung pro IP (20 Versuche) **und** pro Ziel-E-Mail (10 Versuche) in 15 Minuten
   (`app/lib/throttle.ts`). Der Versuch wird **vor** der Prüfung atomar reserviert, sodass auch viele gleichzeitige
   Anfragen das Limit nicht umgehen. Keine dauerhafte Kontosperre. Gleiche Meldung und gleiche Rechenzeit für bekannte
@@ -533,7 +539,7 @@ Es gibt keinen `migrations`-Ordner – wie in den anderen Tools der Suite aussch
 ## Tests
 
 ```bash
-npm test            # Unit-Tests (vitest): Passwort, Drossel-IP, Formular-Helfer, Slugs, Cron-Secret,
+npm test            # Unit-Tests (vitest): gemeinsame Regeln der Suite (suite-kit/rules), Passwort, Drossel-IP, Formular-Helfer, Slugs, Cron-Secret,
                     # Raumplan-Format, Geometrie, Schlüssel, Editor-Zustand, Bilderkennung, Zeitzonen,
                     # Event-Rechte, Belegung, Plan-Änderungen, Event-Formular, .ics (Faltung, Escaping),
                     # Buchungs-Tokens (HMAC, Rotation), Buchungsregeln, Admin-Regeln (Filter, Suche,

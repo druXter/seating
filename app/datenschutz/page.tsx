@@ -230,7 +230,8 @@ export default function DatenschutzPage() {
             Um das Erraten von Passwörtern und das massenhafte Auslösen von Mails zu verhindern, zählen wir
             fehlgeschlagene Anmeldeversuche, Passwort-Reset-Anfragen, Reservierungen, Code-Eingaben und angeforderte
             Bestätigungsmails. Dazu wird deine{' '}
-            <strong>IP-Adresse</strong> ausgelesen und zusammen mit der eingegebenen E-Mail-Adresse{' '}
+            <strong>IP-Adresse</strong> (bei IPv6 nur der vordere Teil, der deinen Anschluss kennzeichnet) ausgelesen und
+            zusammen mit der eingegebenen E-Mail-Adresse{' '}
             <strong>nur als nicht umkehrbarer Hash</strong> für ein kurzes Zeitfenster (15 Minuten bzw. 1 Stunde)
             gespeichert; veraltete Zähler werden nach spätestens 24 Stunden entfernt. Rechtsgrundlage ist unser
             berechtigtes Interesse an der Sicherheit der Anwendung (Art. 6 Abs. 1 lit. f DSGVO).
