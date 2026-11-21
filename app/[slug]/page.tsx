@@ -16,6 +16,7 @@ import { STATUS_LABELS } from '../lib/events/settings'
 import EventPlan, { type PublicTable } from './event-plan'
 import SeatBooking from './seat-booking'
 import { seatPickerData } from '../lib/events/places'
+import { waitlistClaims } from '../lib/events/waitlist-plan'
 import { largestTogether } from '../lib/events/seat-rules'
 
 export const dynamic = 'force-dynamic'
@@ -69,15 +70,17 @@ export default async function EventPublicPage({ params }: { params: Promise<{ sl
   const now = new Date()
 
   const { units, states } = await loadUnitStates(event.id, now)
+  // Was einem wartenden Eintrag zusteht, ist vergeben - auch bevor der Durchlauf das Angebot macht (Audit S-01).
+  const claims = await waitlistClaims(event, now)
   const tables: PublicTable[] = units
     .filter(unit => unit.kind === 'TABLE')
-    .map(unit => ({ key: unit.key, label: unit.label, capacity: unit.capacity, bookable: unit.bookable, state: publicState(states.get(unit.key) ?? 'free') }))
+    .map(unit => ({ key: unit.key, label: unit.label, capacity: unit.capacity, bookable: unit.bookable, state: claims.has(unit.key) ? 'occupied' as const : publicState(states.get(unit.key) ?? 'free') }))
   const tableSeats = units
     .filter(unit => unit.kind === 'SEAT' && unit.tableKey !== null)
     .map(unit => ({ key: unit.key, tableKey: unit.tableKey as string }))
   const booking = bookingState(event, now)
   // Modus SEAT: Plätze statt Tische (nur Schlüssel, Beschriftung, Zustand - keine Angaben zu Buchungen).
-  const seatData = event.mode === 'SEAT' ? await seatPickerData(event, now) : null
+  const seatData = event.mode === 'SEAT' ? await seatPickerData(event, now, { claimed: claims }) : null
   const backgroundUrl = event.backgroundFile ? `/${event.slug}/background?v=${event.backgroundFile.slice(0, 8)}` : null
 
   return (

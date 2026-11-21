@@ -15,15 +15,16 @@ import { personPlaces, rsvpIdOf } from './rules'
  *
  * Best-effort mit kurzem Timeout wie die übrigen Kopplungen der Suite: Ein nicht erreichbares rsvp-app
  * darf keine Buchung verzögern oder scheitern lassen. Gibt zurück, ob rsvp-app angenommen hat.
- * clear: leeren Stand melden (vor dem Löschen des Events).
+ * clear: leeren Stand melden (vor dem Löschen des Events; mit rsvpEventId an einen früher verknüpften Termin).
  */
-export async function reportPlacements(eventId: string, options: { clear?: boolean } = {}): Promise<boolean> {
+export async function reportPlacements(eventId: string, options: { clear?: boolean; rsvpEventId?: string } = {}): Promise<boolean> {
   const secret = rsvpSecret()
   const origin = rsvpAppOrigin()
   if (!secret || !origin) return false
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, rsvpEventId: true } })
-  if (!event?.rsvpEventId) return false
-  const rsvpEventId = event.rsvpEventId
+  // rsvpEventId: ein früher verknüpfter Termin (nur mit clear) - nach dem Ändern oder Lösen der Verknüpfung.
+  const rsvpEventId = options.clear && options.rsvpEventId ? options.rsvpEventId : event?.rsvpEventId
+  if (!event || !rsvpEventId) return false
 
   // clear: das Event wird gelöscht - rsvp-app soll alle Platzangaben dazu vergessen.
   const [bookings, tables] = options.clear ? [[], []] : await Promise.all([

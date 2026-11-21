@@ -229,6 +229,7 @@ model Event {
   auditLogs   AuditLog[]
   broadcasts  Broadcast[]
   attendees   Attendee[]
+  rsvpStates  RsvpGuestState[]
 
   @@index([ownerId])
   @@index([endsAt])
@@ -338,6 +339,12 @@ model Booking {
   externalRef        String?
   rsvpPartySize      Int?
   rsvpSyncedAt       DateTime?
+
+  // Dublette (Audit S-03): Reservierung bzw. Wartelisten-Eintrag einer Adresse, die schon gebucht hat
+  // (oneBookingPerEmail). Hält den Tisch bis zur Frist wie jede Reservierung - die Seite sieht damit genauso aus
+  // wie bei einer neuen Adresse -, lässt sich aber nie bestätigen; statt der Bestätigungsmail bekommt die Adresse
+  // den Hinweis auf ihre bestehende Buchung (app/lib/events/booking.ts, reservePlaces).
+  duplicate          Boolean   @default(false)
 
   allocations Allocation[]
   attendees   Attendee[]
@@ -460,4 +467,21 @@ model AuditLog {
 
   @@index([eventId])
   @@index([bookingId])
+}
+
+// Letzter Stand jeder Zusage aus rsvp-app (Audit S-04), auch ohne Buchung: jede Meldung rsvp-change schreibt ihn.
+// Ein Link zur Platzwahl, der älter ist als dieser Stand, oder einer zu einer abgesagten Zusage bucht nicht mehr
+// (app/lib/rsvp/booking.ts). Ohne Namen und Adresse - nur die Kennung der Zusage, ob sie gilt und für wie viele.
+model RsvpGuestState {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  // "rsvp:<rsvpEventId>:<rsvpId>" wie Booking.externalRef
+  externalRef String
+  attending   Boolean
+  partySize   Int
+  // iat der zuletzt angewandten Meldung
+  syncedAt    DateTime
+
+  @@unique([eventId, externalRef])
 }

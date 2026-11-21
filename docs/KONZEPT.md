@@ -664,3 +664,26 @@ Test-Setup im Repo; Seating ist das erste mit automatisierten Tests.
 9. ~~**Rollen:** reicht "Admin sieht alles", oder braucht es Event-bezogene Admins (z. B. Brautpaar sieht nur die eigene
    Hochzeit)?~~ **Entschieden:** Rollen wie im Abstimmungstool (`ADMIN`/`CREATOR`/`MODERATOR`) plus Freigabe pro Event
    (`EventAccess`) ab Phase 2 – das Brautpaar ist `MODERATOR` mit Freigabe für die eigene Hochzeit. Siehe Abschnitt 10.
+10. ~~**Sicherheitsprüfung November 2026:** Wie verhalten sich Warteliste, „eine Buchung pro Adresse“, Schließen und der
+    Link aus rsvp-app?~~ **Entschieden (2026-11-21, docs/AUDIT-2026-11.md, Abschnitt „Behebung“):**
+    * **Warteliste geht vor (S-01):** Ein frei gewordener Tisch gehört sofort dem am längsten wartenden passenden
+      Eintrag (`app/lib/events/waitlist-plan.ts`), nicht erst nach dem nächsten Durchlauf. Reservieren und Tischwechsel
+      lehnen ihn ab, die öffentliche Seite zeigt ihn als belegt. Angebote, Prüfung und Anzeige nutzen dieselbe Rechnung.
+    * **Nur Bestätigtes sperrt eine Adresse (S-05):** bestätigte Buchungen, Angebote, bestätigte Einträge der Warteliste.
+      Unbestätigtes derselben Adresse ersetzt eine neue Anfrage (es verfällt, sein Tisch wird frei) – wie in Wichteln
+      nach W-06, damit ein Dritter niemanden mit dessen Adresse vom Buchen abhält.
+    * **Dublette statt Schein-id (S-03):** Hat die Adresse schon gebucht, entsteht eine echte Reservierung, die den
+      Tisch bis zur Frist hält, aber nie bestätigt werden kann (`Booking.duplicate`); die Adresse bekommt den Hinweis.
+      Plan, Code-Eingabe und „erneut senden“ verhalten sich damit wie bei jeder Reservierung. Preis: ein Tisch ist bis
+      zu `pendingTtlMinutes` für niemanden reserviert – dieselben Grenzen wie bei jeder unbestätigten Reservierung.
+    * **Nach dem Schließen (S-08):** Buchende können nur noch stornieren. Offene Angebote und unbestätigte
+      Reservierungen von vor dem Schließen lassen sich nicht mehr annehmen bzw. bestätigen und verfallen mit ihrer
+      Frist (keine eigene Mail beim Schließen); wird wieder geöffnet, gelten sie bis dahin weiter. Von der Verwaltung
+      angelegte Reservierungen („verify“) dürfen auch nach dem Schließen bestätigt werden.
+    * **Link aus rsvp-app (S-04, S-10):** Seating hält je Zusage den letzten gemeldeten Stand fest (`RsvpGuestState`,
+      ohne Namen); ein Link, der älter ist, bucht nicht. Ein Link, der nach einer Absage entstand, gilt (rsvp-app stellt
+      ihn nur für gültige Zusagen aus). Höchstens 15 Minuten Gültigkeit. Entwurf und Archiv zeigen über den Link nichts
+      vom Event. Die Rückfrage „gilt diese Zusage noch?“ vor dem Buchen bräuchte einen Endpunkt in rsvp-app – Vorschlag.
+    * **Modus SEAT:** höchstens doppelt so viele unbestätigte Plätze je Anschluss, wie eine Buchung haben darf
+      (zusätzlich zu drei Reservierungen) – genug für einen zweiten Versuch nach einem Tippfehler.
+    * **Hintergrundbilder** ohne EXIF/XMP/IPTC (ohne Neukodierung; die Ausrichtung aus EXIF geht mit verloren).

@@ -12,6 +12,15 @@ export const SELF_EDIT_HOURS_MAX = 24 * 14
 /** Höchstens so viele gleichzeitig unbestätigte Reservierungen pro IP (je Event). */
 export const MAX_PENDING_PER_IP = 3
 
+/**
+ * Modus SEAT: höchstens so viele unbestätigte Plätze pro Anschluss (je Event) - zwei volle Buchungen. Das reicht für
+ * einen zweiten Versuch nach einem Tippfehler in der Adresse (derselbe Versuch mit derselben Adresse ersetzt den
+ * ersten ohnehin, booking-tx.ts replaceUnconfirmed).
+ */
+export function pendingSeatsPerIp(event: { maxSeatsPerBooking: number }): number {
+  return 2 * event.maxSeatsPerBooking
+}
+
 type EventWindow = {
   status: EventStatus
   mode: EventMode

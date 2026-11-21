@@ -7,12 +7,17 @@ import type { Unit as DerivedUnit } from '../floorplan/units'
  * Angewendet in layout.ts innerhalb der Speicher-Transaktion.
  */
 
-/** Eine aktuell belegte Einheit (nur Buchungen, die ihre Einheiten noch halten). */
-export type OccupiedUnit = { key: string; label: string; partySize: number }
+/**
+ * Eine aktuell belegte Einheit (nur Buchungen, die ihre Einheiten noch halten). bookable: wie sie bisher
+ * gespeichert ist - fehlt die Angabe, gilt sie als buchbar.
+ */
+export type OccupiedUnit = { key: string; label: string; partySize: number; bookable?: boolean }
 
 /**
  * Belegte Einheiten dürfen nicht wegfallen, nicht als "nicht buchbar" markiert und (Tische) nicht
- * unter die belegte Personenzahl verkleinert werden. Umbenennen und Verschieben geht immer.
+ * unter die belegte Personenzahl verkleinert werden. Umbenennen und Verschieben geht immer. Eine Einheit, die
+ * schon nicht buchbar ist (die Verwaltung hat sie trotzdem vergeben), darf es bleiben - sonst ließe sich der Plan
+ * gar nicht mehr speichern.
  * Gibt die Fehlermeldungen zurück (leer = erlaubt).
  */
 export function checkLayoutChange(next: readonly DerivedUnit[], occupied: readonly OccupiedUnit[]): string[] {
@@ -22,7 +27,7 @@ export function checkLayoutChange(next: readonly DerivedUnit[], occupied: readon
     const updated = byKey.get(unit.key)
     if (!updated) {
       errors.push(`${unit.label} ist belegt und kann nicht entfernt werden.`)
-    } else if (!updated.bookable) {
+    } else if (!updated.bookable && unit.bookable !== false) {
       errors.push(`${unit.label} ist belegt und kann nicht auf „nicht buchbar“ gesetzt werden.`)
     } else if (updated.kind === 'TABLE' && updated.capacity < unit.partySize) {
       errors.push(`${unit.label} ist mit ${unit.partySize} Personen belegt, hätte aber nur noch ${updated.capacity} Plätze.`)

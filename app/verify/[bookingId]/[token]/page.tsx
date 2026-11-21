@@ -46,7 +46,11 @@ export default async function VerifyPage({ params }: { params: Promise<{ booking
               {!waitlist && <><dt className="text-gray-600 dark:text-gray-400">{booking.event.mode === 'SEAT' ? 'Plätze' : 'Tisch'}</dt><dd>{placeLabel}</dd></>}
               <dt className="text-gray-600 dark:text-gray-400">Personen</dt><dd>{booking.partySize}</dd>
               <dt className="text-gray-600 dark:text-gray-400">Name</dt><dd>{booking.name}</dd>
+              {booking.phone && <><dt className="text-gray-600 dark:text-gray-400">Telefon</dt><dd>{booking.phone}</dd></>}
+              {booking.note && <><dt className="text-gray-600 dark:text-gray-400">Anmerkung</dt><dd className="whitespace-pre-line break-words">{booking.note}</dd></>}
             </dl>
+            {/* Audit S-11: Mit dem Klick gelten alle Angaben - auch die, die vielleicht jemand anderes eingetragen hat. */}
+            <p className="text-sm text-gray-700 dark:text-gray-300">Stimmt etwas davon nicht, bestätige nicht und {waitlist ? 'trag dich neu ein' : 'buche neu'} – diese Angaben gelten sonst als deine.</p>
             <p className="text-sm text-gray-700 dark:text-gray-300">
               {waitlist
                 ? `Bitte bis ${formatDateTime(booking.expiresAt!, booking.event.timezone)} bestätigen. Mit dem Klick bestätigst du deine E-Mail-Adresse und stehst auf der Warteliste.`

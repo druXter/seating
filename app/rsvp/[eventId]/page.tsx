@@ -11,7 +11,7 @@ import { seatPickerData } from '../../lib/events/places'
 import { parseLayout } from '../../lib/floorplan/schema'
 import { formatRange } from '../../lib/timezone'
 import { isPubliclyVisible } from '../../lib/events/store'
-import { activeRsvpBooking, verifySeatLink } from '../../lib/rsvp/booking'
+import { activeRsvpBooking, seatLinkOutdated, verifySeatLink } from '../../lib/rsvp/booking'
 import { partySizeOf } from '../../lib/rsvp/rules'
 import RsvpBooking from './rsvp-booking'
 import GuestSeating from './guest-seating'
@@ -27,7 +27,8 @@ export const metadata: Metadata = { title: 'Sitzplatz wählen', robots: { index:
  * Header: Regel "/:area(b|verify|rsvp)/:path*" in next.config.ts (no-store, no-referrer, noindex).
  * Ungültige Links sehen alle gleich aus - ob es das Event gibt, verrät die Seite nicht. Ist der Link echt,
  * das Event aber nicht über Zusagen buchbar (Sitzordnung, offener Zugang - rsvp-app kennt den Modus nicht),
- * gibt es einen passenden Hinweis; gebucht wird dann nichts (die Aktion prüft streng mit readSeatLink).
+ * gibt es einen passenden Hinweis; gebucht wird dann nichts (die Aktion prüft streng mit readSeatLink). Entwurf und
+ * Archiv zeigen auch mit echtem Link nichts vom Event (Audit S-10), ein veralteter Link keinen Plan (S-04).
  */
 export default async function RsvpEntryPage({ params, searchParams }: { params: Promise<{ eventId: string }>; searchParams: Promise<{ t?: string | string[] }> }) {
   const { eventId } = await params
@@ -35,6 +36,17 @@ export default async function RsvpEntryPage({ params, searchParams }: { params: 
   const token = typeof t === 'string' ? t : ''
   const event = /^[a-z0-9]{10,40}$/.test(eventId) ? await prisma.event.findUnique({ where: { id: eventId } }) : null
   const link = event && token ? verifySeatLink(token, event) : null
+
+  // Entwurf und Archiv: weder Titel noch Plan (Audit S-10) - rsvp-app kennt den Status nicht und zeigt „Sitzplatz
+  // wählen“ für jeden verknüpften Termin. Nur für echte Links; ungültige sehen weiter alle gleich aus.
+  if (event && link && !isPubliclyVisible(event.status)) {
+    return (
+      <Shell>
+        <h1 className="text-2xl font-semibold">Sitzplatz wählen</h1>
+        <Notice tone="info">Die Platzwahl ist noch nicht geöffnet. Schau später noch einmal über „Sitzplatz wählen“ bei deiner Zusage in rsvp-app vorbei.</Notice>
+      </Shell>
+    )
+  }
 
   if (event && link && (event.mode === 'ASSIGNED' || event.access !== 'RSVP')) {
     const seating = await loadGuestSeating(event, link)
@@ -78,6 +90,17 @@ export default async function RsvpEntryPage({ params, searchParams }: { params: 
   if (bookingSecretsConfigured()) {
     const existing = await activeRsvpBooking(event.id, link.rsvpEventId, link.rsvpId)
     if (existing) redirect(`/b/${existing.id}/${manageToken(existing.id, existing.manageTokenVersion)}`)
+  }
+  // Zusage seit dem Link geändert oder abgesagt (Audit S-04): kein Plan, ein frischer Link aus rsvp-app hilft.
+  if (await seatLinkOutdated(event.id, link)) {
+    return (
+      <Shell>
+        <h1 className="text-2xl font-semibold">Sitzplatz wählen</h1>
+        <Notice tone="warning">
+          Deine Zusage in rsvp-app hat sich geändert, seit dieser Link erstellt wurde. Öffne die Platzwahl bitte erneut über „Sitzplatz wählen“ bei deiner Zusage.
+        </Notice>
+      </Shell>
+    )
   }
 
   const now = new Date()

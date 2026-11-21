@@ -1,4 +1,5 @@
 // app/lib/rsvp/sync.ts
+import { readLimitedText } from 'suite-kit/web'
 import type { Event, Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
 import { audit } from '../events/booking-tx'
@@ -23,6 +24,9 @@ type LinkedEvent = Pick<Event, 'id' | 'rsvpEventId' | 'mode'>
 
 export type GuestListResult = { ok: true; guests: RsvpGuest[] } | { ok: false; error: string }
 
+/** Obergrenze für die Antwort mit der Gästeliste (5000 Zusagen mit Namen und Begleitungen). */
+const GUEST_LIST_MAX_BYTES = 8_000_000
+
 export async function fetchGuestList(event: LinkedEvent): Promise<GuestListResult> {
   const secret = rsvpSecret()
   const origin = rsvpAppOrigin()
@@ -41,7 +45,9 @@ export async function fetchGuestList(event: LinkedEvent): Promise<GuestListResul
     return { ok: false, error: 'rsvp-app kennt diese Verknüpfung nicht. Ist dort beim Termin der Sitzplatz-Link dieses Events eingetragen?' }
   }
   if (!response.ok) return { ok: false, error: `rsvp-app hat die Anfrage abgelehnt (HTTP ${response.status}).` }
-  const text = await response.text()
+  // Begrenzt lesen (Beobachtung im Audit 2026-11): höchstens 5000 Zusagen mit ihren Begleitungen.
+  const text = await readLimitedText(response, GUEST_LIST_MAX_BYTES)
+  if (text === null) return { ok: false, error: 'Die Antwort von rsvp-app ist zu groß.' }
   const message = verifyMessage(text, 'guest-list', { secret, audience: seatingOrigin() })
   if (!message || message.seatingEventId !== event.id || message.rsvpEventId !== event.rsvpEventId) {
     return { ok: false, error: 'Die Antwort von rsvp-app ließ sich nicht prüfen (Signatur, Empfänger oder Verknüpfung passen nicht).' }

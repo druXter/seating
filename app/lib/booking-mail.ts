@@ -82,7 +82,8 @@ function deadlineText(event: MailEvent): string {
 export async function sendVerifyMail(event: MailEvent, booking: MailBooking, tableLabel: string, token: string, code: string, expiresAt: Date) {
   return deliver(event, booking.id, 'verify', booking.email, `Bitte bestätige deine Reservierung – ${event.title}`, 'Bitte bestätige deine Reservierung', [
     { kind: 'p', text: `${tableLabel} ist bis ${formatDateTime(expiresAt, event.timezone)} für dich reserviert. Bitte bestätige deine E-Mail-Adresse, damit die Buchung gilt – sonst ${seats(event) ? 'werden die Plätze' : 'wird der Tisch'} danach wieder frei.` },
-    detailRows(event, booking, tableLabel),
+    // Ohne Namen: Die Adresse hat noch niemand bestätigt (Audit S-09).
+    detailRows(event, booking, tableLabel, false),
     { kind: 'button', label: 'Buchung bestätigen', href: verifyUrl(booking.id, token) },
     { kind: 'p', text: `Oder gib auf der Buchungsseite diesen Code ein: ${code}` },
     { kind: 'small', text: 'Falls du nichts gebucht hast, ignoriere diese Mail einfach – die Reservierung verfällt dann von selbst.' }
@@ -159,14 +160,14 @@ export async function sendBroadcastTestMail(event: MailEvent, to: string, conten
 
 // --- Warteliste (Konzept Abschnitt 5) ------------------------------------------------------------
 
-function waitlistRows(event: MailEvent, booking: MailBooking): Block {
+function waitlistRows(event: MailEvent, booking: MailBooking, withName = true): Block {
   return {
     kind: 'rows',
     rows: [
       ['Veranstaltung', event.title],
       ['Wann', formatRange(event.startsAt, event.endsAt, event.timezone)],
       ['Personen', String(booking.partySize)],
-      ['Name', booking.name]
+      ...(withName ? [['Name', booking.name] as [string, string]] : [])
     ]
   }
 }
@@ -174,7 +175,8 @@ function waitlistRows(event: MailEvent, booking: MailBooking): Block {
 export async function sendWaitlistVerifyMail(event: MailEvent, booking: MailBooking, token: string, code: string, expiresAt: Date) {
   return deliver(event, booking.id, 'waitlist-verify', booking.email, `Bitte bestätige deinen Eintrag auf der Warteliste – ${event.title}`, 'Bitte bestätige deinen Eintrag auf der Warteliste', [
     { kind: 'p', text: `Bitte bestätige deine E-Mail-Adresse bis ${formatDateTime(expiresAt, event.timezone)}. Erst dann stehst du auf der Warteliste.` },
-    waitlistRows(event, booking),
+    // Ohne Namen: Die Adresse hat noch niemand bestätigt (Audit S-09).
+    waitlistRows(event, booking, false),
     { kind: 'button', label: 'Eintrag bestätigen', href: verifyUrl(booking.id, token) },
     { kind: 'p', text: `Oder gib auf der Seite der Veranstaltung diesen Code ein: ${code}` },
     { kind: 'small', text: 'Falls du dich nicht eingetragen hast, ignoriere diese Mail einfach – der Eintrag verfällt dann von selbst.' }
@@ -217,17 +219,15 @@ export function hasManageLink(booking: { status: string; emailVerifiedAt: Date |
 }
 
 /**
- * Für diese Adresse gibt es schon eine aktive Buchung oder einen Eintrag auf der Warteliste
- * (oneBookingPerEmail). Die Seite antwortet wie bei Erfolg und verrät nichts - die Information geht
- * nur an die Adresse.
+ * Für diese Adresse gibt es schon eine bestätigte Buchung, ein Angebot oder einen bestätigten Eintrag auf der
+ * Warteliste (oneBookingPerEmail). Die Seite antwortet wie bei Erfolg und verrät nichts - die Information geht nur
+ * an die Adresse. Die neue Anfrage hält ihren Tisch bis zur Frist, wird aber nie zu einer zweiten Buchung (Audit S-03).
  */
-export async function sendAlreadyBookedMail(event: MailEvent, existing: MailBooking & { status: string; emailVerifiedAt: Date | null; source: string }) {
-  const linked = hasManageLink(existing)
+export async function sendAlreadyBookedMail(event: MailEvent, existing: MailBooking & { status: string }) {
+  // Gesperrt wird nur durch Bestätigtes (emailBlockingWhere) - das hat immer einen Verwaltungslink.
   return deliver(event, existing.id, 'already-booked', existing.email, `Deine Buchung – ${event.title}`, 'Du hast bereits gebucht', [
-    { kind: 'p', text: `Mit dieser E-Mail-Adresse wurde gerade versucht, für „${event.title}“ noch einmal zu buchen oder sich auf die Warteliste zu setzen. Pro Adresse ist nur eine Buchung bzw. ein Eintrag möglich – es wurde deshalb nichts angelegt.` },
-    ...(linked
-      ? [{ kind: 'button' as const, label: existing.status === 'WAITLISTED' ? 'Bestehenden Eintrag ansehen' : 'Bestehende Buchung ansehen oder ändern', href: manageUrl(existing) }]
-      : [{ kind: 'p' as const, text: 'Deine bisherige Reservierung bzw. dein Eintrag ist noch nicht bestätigt. Bestätige ihn mit dem Link oder Code aus der früheren Mail. Läuft die Frist ab, kannst du es neu versuchen.' }]),
+    { kind: 'p', text: `Mit dieser E-Mail-Adresse wurde gerade versucht, für „${event.title}“ noch einmal zu buchen oder sich auf die Warteliste zu setzen. Pro Adresse ist nur eine Buchung bzw. ein Eintrag möglich – daraus wird deshalb keine zweite Buchung, und du musst nichts tun.` },
+    { kind: 'button', label: existing.status === 'WAITLISTED' ? 'Bestehenden Eintrag ansehen' : 'Bestehende Buchung ansehen oder ändern', href: manageUrl(existing) },
     { kind: 'small', text: 'Warst du das nicht, kannst du diese Mail ignorieren.' }
   ])
 }

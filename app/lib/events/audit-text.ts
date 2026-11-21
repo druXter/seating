@@ -13,6 +13,8 @@ const ACTION_LABELS: Record<string, string> = {
   changed: 'geändert',
   cancelled: 'storniert',
   expired: 'verfallen',
+  replaced: 'durch eine neue Anfrage derselben Adresse ersetzt',
+  duplicate: 'reserviert – Adresse hat schon gebucht, nicht bestätigbar',
   'mail-failed': 'Mailversand gescheitert, Reservierung freigegeben',
   created: 'angelegt',
   note: 'interne Notiz geändert',

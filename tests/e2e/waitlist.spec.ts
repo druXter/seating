@@ -95,9 +95,11 @@ test('eintragen nur ohne freien passenden Tisch, bestätigen per Code, eine pro 
   await expect(page.getByRole('heading', { name: 'Dein Eintrag auf der Warteliste' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Von der Warteliste austragen' })).toBeVisible()
 
-  // Nachgespielt: dieselbe Adresse nochmal -> nichts angelegt, Hinweis an die Adresse.
+  // Nachgespielt: dieselbe Adresse nochmal -> kein zweiter Eintrag (nur eine Dublette, die sich nie bestätigen
+  // lässt, Audit S-03), Hinweis an die Adresse.
   await replayAction(page, join)
-  expect(await prisma.booking.count({ where: { eventId: event.id, email } })).toBe(1)
+  expect(await prisma.booking.count({ where: { eventId: event.id, email, duplicate: false } })).toBe(1)
+  expect(await prisma.booking.findFirstOrThrow({ where: { eventId: event.id, email, duplicate: true } })).toMatchObject({ status: 'WAITLISTED', emailVerifiedAt: null, verifyTokenHash: null })
   expect((await waitForMail(email, 3)).subject).toBe('Deine Buchung – Testevent')
   // Nachgespielt mit einer Gruppengröße, für die ein Tisch frei ist -> abgelehnt.
   const other = uniqueEmail('frei')

@@ -31,16 +31,54 @@ export function activeWhere(now: Date): Prisma.BookingWhereInput {
 }
 
 /**
- * Belegt diese Adresse schon etwas (oneBookingPerEmail)? Aktive Buchungen, Angebote und Einträge auf
- * der Warteliste - bestätigte immer, unbestätigte bis zu ihrer Frist (Konzept Abschnitt 5, Schritt 1).
+ * Aktive Buchungen, Angebote und Einträge auf der Warteliste - bestätigte immer, unbestätigte bis zu ihrer Frist.
+ * Für Fragen wie „hat das Event noch etwas, das am Modus hängt?“ (Einstellungen), nicht für „eine Buchung pro
+ * Adresse“ (emailBlockingWhere).
  */
-export function emailBlockingWhere(now: Date): Prisma.BookingWhereInput {
+export function activeOrWaitingWhere(now: Date): Prisma.BookingWhereInput {
   return {
     OR: [
       ...(activeWhere(now).OR as Prisma.BookingWhereInput[]),
       { status: 'WAITLISTED', OR: [{ emailVerifiedAt: { not: null } }, { expiresAt: { gt: now } }] }
     ]
   }
+}
+
+/**
+ * Belegt diese Adresse schon etwas (oneBookingPerEmail)? Nur, was sie selbst bestätigt hat (Audit S-05): bestätigte
+ * Buchungen, offene Angebote (sie kommen nur aus bestätigten Einträgen) und bestätigte Einträge auf der Warteliste.
+ * Eine unbestätigte Reservierung bzw. ein unbestätigter Eintrag kann von einem Dritten stammen - er sperrt die
+ * Adresse nicht, eine neue Anfrage ersetzt ihn (replaceUnconfirmed). Dubletten (S-03) sperren nie.
+ */
+export function emailBlockingWhere(now: Date): Prisma.BookingWhereInput {
+  return {
+    duplicate: false,
+    OR: [
+      { status: 'CONFIRMED' },
+      { status: 'OFFERED', expiresAt: { gt: now } },
+      { status: 'WAITLISTED', emailVerifiedAt: { not: null } }
+    ]
+  }
+}
+
+/**
+ * Eine neue Anfrage derselben Adresse ersetzt deren unbestätigte Reservierungen und Einträge (Audit S-05): Sie
+ * verfallen, ihre Plätze werden frei, Link und Code gelten nicht mehr. Läuft in derselben Transaktion wie das
+ * Anlegen (nach lockEvent), damit „eine Buchung pro Adresse“ für Bestätigtes atomar bleibt.
+ */
+export async function replaceUnconfirmed(tx: Tx, eventId: string, email: string, now: Date) {
+  const open = await tx.booking.findMany({
+    where: { eventId, email, emailVerifiedAt: null, OR: [{ status: 'PENDING' }, { status: 'WAITLISTED' }] },
+    select: { id: true }
+  })
+  if (open.length === 0) return
+  const ids = open.map(b => b.id)
+  await tx.allocation.deleteMany({ where: { bookingId: { in: ids } } })
+  await tx.booking.updateMany({
+    where: { id: { in: ids } },
+    data: { status: 'EXPIRED', expiresAt: now, pendingIpHash: null, verifyTokenHash: null, verifyCodeHmac: null }
+  })
+  for (const id of ids) await audit(tx, { eventId, bookingId: id, actor: 'system', action: 'replaced' })
 }
 
 /**
@@ -63,12 +101,18 @@ export async function lockEvent(tx: Tx, eventId: string) {
   await tx.$executeRaw`UPDATE "Event" SET "id" = "id" WHERE "id" = ${eventId}`
 }
 
-/** Abgelaufene Holds auf den angegebenen Einheiten auf EXPIRED setzen und ihre Allocations löschen (Konzept Abschnitt 5, Schritt 1). */
+/**
+ * Abgelaufene Holds auf den angegebenen Einheiten auf EXPIRED setzen und ihre Allocations löschen (Konzept Abschnitt 5,
+ * Schritt 1) - dazu Reste beendeter Buchungen.
+ */
 export async function releaseStaleHolds(tx: Tx, eventId: string, unitIds: string[], now: Date) {
   const stale = await tx.booking.findMany({
     where: { eventId, status: { in: [...HOLDING_STATUSES] }, expiresAt: { lte: now }, allocations: { some: { unitId: { in: unitIds } } } },
     select: { id: true, eventId: true, status: true, email: true }
   })
+  // Netz unter S-06: Belegungen beendeter Buchungen auf den Zielen räumen (sollte es nicht geben - eine stornierte
+  // Buchung hielte den Platz sonst unsichtbar, und der Unique-Index ließe niemanden mehr buchen).
+  await tx.allocation.deleteMany({ where: { eventId, unitId: { in: unitIds }, booking: { status: { in: ['CANCELLED', 'EXPIRED'] } } } })
   if (stale.length === 0) return
   const ids = stale.map(b => b.id)
   await tx.allocation.deleteMany({ where: { bookingId: { in: ids } } })

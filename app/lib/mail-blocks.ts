@@ -31,7 +31,12 @@ export function renderText(blocks: Block[]): string {
 export type DetailsEvent = { title: string; location: string; startsAt: Date; endsAt: Date; timezone: string; mode?: string }
 export type DetailsBooking = { name: string; partySize: number }
 
-export function detailRows(event: DetailsEvent, booking: DetailsBooking, tableLabel: string): Block {
+/**
+ * Angaben einer Buchung. withName false: Mails an eine Adresse, die noch niemand bestätigt hat (Audit S-09) - der
+ * Name ist frei gewählter Text dessen, der die Adresse eingetippt hat, und gehört nicht in eine Mail von unserem
+ * Absender an Fremde. Die Person weiß, wie sie heißt.
+ */
+export function detailRows(event: DetailsEvent, booking: DetailsBooking, tableLabel: string, withName = true): Block {
   return {
     kind: 'rows',
     rows: [
@@ -40,7 +45,7 @@ export function detailRows(event: DetailsEvent, booking: DetailsBooking, tableLa
       ...(event.location ? [['Wo', event.location] as [string, string]] : []),
       [event.mode === 'SEAT' ? 'Plätze' : 'Tisch', tableLabel],
       ['Personen', String(booking.partySize)],
-      ['Name', booking.name]
+      ...(withName ? [['Name', booking.name] as [string, string]] : [])
     ]
   }
 }

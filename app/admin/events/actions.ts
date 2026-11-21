@@ -3,6 +3,7 @@
 
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma'
 import { requireUser } from '../../lib/auth'
@@ -16,7 +17,7 @@ import { loadEventForUser } from '../../lib/events/store'
 import { parseEventForm, parseStatus } from '../../lib/events/settings'
 import { initialUnits, replaceEventLayout } from '../../lib/events/save-layout'
 import { afterBookingChange } from '../../lib/events/waitlist'
-import { emailBlockingWhere } from '../../lib/events/booking-tx'
+import { activeOrWaitingWhere } from '../../lib/events/booking-tx'
 import { rsvpConfigured } from '../../lib/rsvp/config'
 import { reportPlacements } from '../../lib/rsvp/notify'
 
@@ -103,7 +104,7 @@ export async function updateEventSettings(_previous: FormState, formData: FormDa
   // lassen sich nicht sinnvoll ineinander umrechnen (docs/KONZEPT.md Abschnitt 12, Phase 5).
   if (parsed.fields.mode !== event.mode) {
     const now = new Date()
-    const blocking = await prisma.booking.count({ where: { eventId: event.id, ...emailBlockingWhere(now) } })
+    const blocking = await prisma.booking.count({ where: { eventId: event.id, ...activeOrWaitingWhere(now) } })
     if (blocking > 0) return { errors: [`Modus: Das Event hat ${blocking} aktive Buchung(en) oder Wartelisten-Einträge – der Modus lässt sich nur ohne sie wechseln.`] }
   }
 
@@ -125,6 +126,13 @@ export async function updateEventSettings(_previous: FormState, formData: FormDa
   } catch (error) {
     if (isUniqueViolation(error)) return { errors: [SLUG_TAKEN] }
     throw error
+  }
+  // Verknüpfung mit rsvp-app geändert oder gelöst: Der bisherige Termin bekommt einen leeren Stand - sonst blieben
+  // dort die alten Platzangaben stehen (Beobachtung im Audit 2026-11). Gemeldet wird nur, was rsvp-app annimmt:
+  // rsvp-app prüft, dass am Termin noch der Link dieses Events steht.
+  const previousRsvpEventId = event.rsvpEventId
+  if (parsed.fields.rsvpEventId !== undefined && previousRsvpEventId && parsed.fields.rsvpEventId !== previousRsvpEventId) {
+    after(() => reportPlacements(event.id, { clear: true, rsvpEventId: previousRsvpEventId }).then(() => undefined))
   }
   // Warteliste eingeschaltet, Mindestbelegung gesenkt, Event veröffentlicht ...: vielleicht passt jetzt ein Tisch.
   afterBookingChange(event.id)

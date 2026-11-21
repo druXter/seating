@@ -34,6 +34,8 @@ export async function confirmLinkAction(_previous: VerifyState, formData: FormDa
       return { message: 'Das ist bereits bestätigt. Den Link zu deiner Buchung bzw. deinem Eintrag findest du in der Bestätigungsmail.' }
     case 'expired':
       return { message: 'Die Reservierung ist abgelaufen, der Tisch ist wieder frei. Bitte buche neu.' }
+    case 'closed':
+      return { message: 'Die Buchung ist inzwischen geschlossen – die Reservierung lässt sich nicht mehr bestätigen. Bei Fragen wende dich an die Veranstalter*innen.' }
     default:
       return { message: 'Dieser Link ist ungültig oder wurde durch eine neuere Mail ersetzt.' }
   }

@@ -10,6 +10,8 @@ test('Buchungen: Auskunft, Probe, Anonymisierung', async () => {
   const email = uniqueEmail('auskunft')
   const event = await createEventRecord(null, { status: 'OPEN', title: 'Winterball' })
   const booking = await createBooking(event.id, ['t1'], { name: 'Anna Beispiel', email: email.toUpperCase(), note: 'Fensterplatz' })
+  // Bestätigt wie jede Online-Buchung - unbestätigte Treffer behandelt das Skript gesondert (Audit S-12).
+  await prisma.booking.update({ where: { id: booking.id }, data: { emailVerifiedAt: new Date() } })
   const other = await createBooking(event.id, [], { name: 'Fremd', email: uniqueEmail('fremd') })
   const owner = await createAccount('CREATOR', { email })
 

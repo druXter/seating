@@ -4,7 +4,7 @@ import { prisma } from '../prisma'
 import { newVerifyCode, newVerifyToken } from '../booking-tokens'
 import { sendCancelledMail, sendChangedMail, sendConfirmedMail, sendManageLinkMail, sendVerifyMail } from '../booking-mail'
 import { holdsUnits } from './occupancy'
-import { activeWhere, audit, emailBlockingWhere, isUniqueViolation, lockEvent, type Tx } from './booking-tx'
+import { activeWhere, audit, emailBlockingWhere, isUniqueViolation, lockEvent, replaceUnconfirmed, type Tx } from './booking-tx'
 import { auditDiff, calendarRelevant, changeLabels, changeRows, diffBooking } from './booking-changes'
 import { adminTableProblem, byLabel, type AdminChangeInput, type AdminCreateInput } from './admin-rules'
 import { loadUnitStates } from './store'
@@ -28,6 +28,8 @@ type Table = { id: string; key: string; label: string; capacity: number }
 type AdminEvent = Omit<Event, 'layout'> & { layout: unknown }
 /** table: der Tisch (Modus TABLE), places: alle belegten Einheiten, placeLabel: deren Kurzbeschreibung. */
 export type AdminBooking = Booking & { table: Table | null; places: Place[]; placeLabel: string }
+
+const DUPLICATE = 'Diese Reservierung ist eine Dublette: Die Adresse hat schon gebucht (eine Buchung pro Adresse), deshalb lässt sie sich nicht bestätigen. Sie verfällt mit ihrer Frist.'
 
 export type AdminResult = { ok: true; changed: boolean; mailFailed: boolean; bookingId?: string } | { ok: false; errors: string[] }
 
@@ -221,6 +223,7 @@ export async function adminDeleteBooking(event: AdminEvent, booking: AdminBookin
  * Reservierung also leer, die Adresse hat niemand bestätigt.
  */
 export async function adminConfirmBooking(event: AdminEvent, booking: AdminBooking, notify: boolean, actor: string, now = new Date()): Promise<AdminResult> {
+  if (booking.duplicate) return fail(DUPLICATE)
   const result = await prisma.booking.updateMany({
     where: { id: booking.id, status: { in: ['PENDING', 'OFFERED'] }, expiresAt: { gt: now } },
     data: { status: 'CONFIRMED', expiresAt: null, verifyTokenHash: null, verifyCodeHmac: null, verifyAttempts: 0, pendingIpHash: null }
@@ -244,6 +247,7 @@ async function reissueVerification(
   event: AdminEvent, booking: AdminBooking, options: { renew: boolean; newEmail?: string }, actor: string, now: Date
 ): Promise<AdminResult> {
   if (booking.status !== 'PENDING') return fail('Nur bei unbestätigten Buchungen – bestätigte Adressen lassen sich nicht ändern.')
+  if (booking.duplicate) return fail(DUPLICATE)
   if (!options.renew && !holdsUnits(booking, now)) return fail('Die Reservierung ist abgelaufen. Wähle „Frist neu beginnen“, um sie zu verlängern.')
   const email = options.newEmail ?? booking.email
   if (!email) return fail('Diese Buchung hat keine E-Mail-Adresse.')
@@ -264,7 +268,9 @@ async function reissueVerification(
       })
       if (updated.count === 0) throw new Abort(CONFLICT)
       await audit(tx, options.newEmail
-        ? { eventId: event.id, bookingId: booking.id, actor, action: 'email-corrected', diff: { email: { from: booking.email, to: options.newEmail }, renewedExpiry: options.renew } }
+        // Ohne die alte Adresse (Audit S-12): Sie gehört vermutlich jemand anderem und wäre sonst noch 30 Tage im
+        // Verlauf, ohne dass eine Auskunft zu ihr sie findet.
+        ? { eventId: event.id, bookingId: booking.id, actor, action: 'email-corrected', diff: { email: { from: null, to: options.newEmail }, renewedExpiry: options.renew } }
         : { eventId: event.id, bookingId: booking.id, actor, action: 'verification-resent', diff: { renewedExpiry: options.renew } })
     })
   } catch (error) {
@@ -350,6 +356,9 @@ export async function adminCreateBooking(event: AdminEvent, input: AdminCreateIn
       if (input.email && event.oneBookingPerEmail) {
         const existing = await tx.booking.findFirst({ where: { eventId: event.id, email: input.email, ...emailBlockingWhere(now) }, select: { id: true } })
         if (existing) throw new Abort('Für diese Adresse gibt es schon eine aktive Buchung (eine Buchung pro Adresse, siehe Einstellungen).')
+        // Unbestätigtes derselben Adresse ersetzt auch diese Buchung (Audit S-05) - sonst ließe es sich danach
+        // noch bestätigen, und die Adresse hätte zwei.
+        await replaceUnconfirmed(tx, event.id, input.email, now)
       }
       const created = await tx.booking.create({
         data: {

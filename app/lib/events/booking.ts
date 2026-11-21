@@ -1,5 +1,4 @@
 // app/lib/events/booking.ts
-import { randomBytes } from 'node:crypto'
 import type { Booking, Event, Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
 import { CODE_MAX_ATTEMPTS, codeMatches, hashVerifyToken, ipHash, manageTokenValid, newVerifyCode, newVerifyToken } from '../booking-tokens'
@@ -9,8 +8,9 @@ import {
 import { HOLDING_STATUSES, tableFits } from './occupancy'
 import { auditDiff, calendarRelevant, changeLabels, changeRows, diffBooking } from './booking-changes'
 import { checkSeats, describePlaces, placeLabelOf, placesOf, setAllocations, type Place } from './places'
-import { audit, emailBlockingWhere, isUniqueViolation, lockEvent, queueOfferExpiredMail } from './booking-tx'
-import { MAX_PENDING_PER_IP, canSelfEdit, type ContactFields, type ReservationInput } from './booking-rules'
+import { audit, emailBlockingWhere, isUniqueViolation, lockEvent, queueOfferExpiredMail, replaceUnconfirmed } from './booking-tx'
+import { waitlistClaims } from './waitlist-plan'
+import { MAX_PENDING_PER_IP, canSelfEdit, pendingSeatsPerIp, type ContactFields, type ReservationInput } from './booking-rules'
 
 /**
  * Buchungsabläufe für Buchende (docs/KONZEPT.md Abschnitte 4-6). Die Berechtigung ergibt sich hier
@@ -23,11 +23,6 @@ import { MAX_PENDING_PER_IP, canSelfEdit, type ContactFields, type ReservationIn
 
 /** Rollt eine Transaktion zurück: ein Ziel ist durch gemischte Belegung gesperrt (setAllocations). */
 export class PlacesTaken extends Error {}
-
-/** Unauffällige Schein-id für die Antwort, wenn nichts reserviert wurde (siehe reserveTable). */
-export function decoyId(): string {
-  return `c${randomBytes(12).toString('hex').slice(0, 24)}`
-}
 
 export type ReserveResult =
   | { kind: 'reserved'; bookingId: string; placeLabel: string; expiresAt: Date; email: string }
@@ -59,12 +54,21 @@ function placesDiff(event: Pick<Event, 'mode'>, places: readonly Place[], label:
   return event.mode === 'SEAT' ? { seats: label } : { table: places[0]?.key ?? null }
 }
 
+/** Rollt eine Transaktion zurück: die Buchung ist nicht mehr bestätigt (gleichzeitig storniert, Audit S-06). */
+class NotActive extends Error {}
+
 /**
  * Reserviert einen Tisch bzw. Plätze (PENDING, hält sie bis expiresAt) und schickt die Verifizierungsmail.
  *
- * oneBookingPerEmail: Hat die Adresse schon eine aktive Buchung, wird NICHTS reserviert - die
- * Antwort sieht trotzdem genauso aus wie bei Erfolg (Schein-id), und die Adresse bekommt stattdessen
- * einen Hinweis mit ihrem Verwaltungslink. So verrät die Seite nicht, wer schon gebucht hat.
+ * Warteliste (Audit S-01): Steht das Ziel einem wartenden Eintrag zu (waitlist-plan.ts), ist es vergeben - auch
+ * wenn der Durchlauf das Angebot noch nicht gemacht hat. Die Action stößt das Angebot dann an.
+ *
+ * oneBookingPerEmail: Nur was die Adresse selbst bestätigt hat, sperrt sie; ihre unbestätigten Reservierungen und
+ * Einträge ersetzt diese Anfrage (Audit S-05, replaceUnconfirmed). Hat die Adresse schon gebucht, entsteht trotzdem
+ * eine Reservierung, die den Tisch bis zur Frist hält - als Dublette, die sich nicht bestätigen lässt (Audit S-03).
+ * Statt der Bestätigungsmail bekommt die Adresse den Hinweis auf ihre Buchung. So sehen Antwort, Plan,
+ * Code-Eingabe und „erneut senden“ genauso aus wie bei einer neuen Adresse, und die Seite verrät nicht, wer schon
+ * gebucht hat.
  *
  * Scheitert der Mailversand, wird die Reservierung sofort wieder freigegeben - sonst hinge ein Tisch
  * an einer Mail, die nie ankommt.
@@ -79,27 +83,34 @@ export async function reservePlaces(event: Event, input: ReservationInput, ip: s
   const verify = newVerifyToken()
   const pendingIp = ipHash(ip)
 
-  let outcome: { kind: 'created'; booking: Booking } | { kind: 'duplicate'; existing: Booking } | { kind: 'limit' }
+  let outcome: { kind: 'created'; booking: Booking; existing: Booking | null } | { kind: 'limit' }
   try {
     outcome = await prisma.$transaction(async tx => {
       await lockEvent(tx, event.id)
+      const claims = await waitlistClaims(event, now, tx)
+      if (places.some(place => claims.has(place.key))) throw new PlacesTaken()
+      let existing: Booking | null = null
       if (event.oneBookingPerEmail) {
-        const existing = await tx.booking.findFirst({ where: { eventId: event.id, email: input.email, ...emailBlockingWhere(now) } })
-        if (existing) return { kind: 'duplicate' as const, existing }
+        existing = await tx.booking.findFirst({ where: { eventId: event.id, email: input.email, ...emailBlockingWhere(now) } })
+        await replaceUnconfirmed(tx, event.id, input.email, now)
       }
-      const pendingFromIp = await tx.booking.count({ where: { eventId: event.id, pendingIpHash: pendingIp, status: 'PENDING', expiresAt: { gt: now } } })
-      if (pendingFromIp >= MAX_PENDING_PER_IP) return { kind: 'limit' as const }
+      const fromIp = { eventId: event.id, pendingIpHash: pendingIp, status: 'PENDING' as const, expiresAt: { gt: now } }
+      const pendingFromIp = await tx.booking.aggregate({ where: fromIp, _count: { _all: true }, _sum: { partySize: true } })
+      if (pendingFromIp._count._all >= MAX_PENDING_PER_IP) return { kind: 'limit' as const }
+      // Modus SEAT: zusätzlich in Plätzen gezählt (Beobachtung im Audit 2026-11) - drei Reservierungen zu je
+      // maxSeatsPerBooking Plätzen hielten sonst einen guten Teil eines kleinen Saals.
+      if (event.mode === 'SEAT' && (pendingFromIp._sum.partySize ?? 0) + partySize > pendingSeatsPerIp(event)) return { kind: 'limit' as const }
 
       const booking = await tx.booking.create({
         data: {
           eventId: event.id, status: 'PENDING', source: 'PUBLIC', name: input.name, email: input.email, phone: input.phone,
-          note: input.note, partySize, expiresAt, verifyTokenHash: verify.hash, pendingIpHash: pendingIp
+          note: input.note, partySize, expiresAt, verifyTokenHash: existing ? null : verify.hash, pendingIpHash: pendingIp, duplicate: existing !== null
         }
       })
       // Belegung erst nach den Prüfungen: gemischte Belegung und Unique-Index (Konzept Abschnitt 5).
       if (!(await setAllocations(tx, event.id, booking.id, places, now))) throw new PlacesTaken()
-      await audit(tx, { eventId: event.id, bookingId: booking.id, actor: 'customer', action: 'reserved', diff: { ...placesDiff(event, places, label), partySize } })
-      return { kind: 'created' as const, booking }
+      await audit(tx, { eventId: event.id, bookingId: booking.id, actor: 'customer', action: existing ? 'duplicate' : 'reserved', diff: { ...placesDiff(event, places, label), partySize } })
+      return { kind: 'created' as const, booking, existing }
     })
   } catch (error) {
     if (isUniqueViolation(error) || error instanceof PlacesTaken) return { kind: 'taken' }
@@ -107,23 +118,23 @@ export async function reservePlaces(event: Event, input: ReservationInput, ip: s
   }
 
   if (outcome.kind === 'limit') return outcome
-  if (outcome.kind === 'duplicate') {
-    await sendAlreadyBookedMail(event, outcome.existing)
-    return { kind: 'reserved', bookingId: decoyId(), placeLabel: label, expiresAt, email: input.email }
+  let sent: boolean
+  if (outcome.existing) {
+    sent = await sendAlreadyBookedMail(event, outcome.existing)
+  } else {
+    const code = newVerifyCode(outcome.booking.id)
+    const booking = await prisma.booking.update({ where: { id: outcome.booking.id }, data: { verifyCodeHmac: code.hmac } })
+    sent = await sendVerifyMail(event, booking, label, verify.token, code.code, expiresAt)
   }
-
-  const code = newVerifyCode(outcome.booking.id)
-  const booking = await prisma.booking.update({ where: { id: outcome.booking.id }, data: { verifyCodeHmac: code.hmac } })
-  const sent = await sendVerifyMail(event, booking, label, verify.token, code.code, expiresAt)
   if (!sent) {
     await prisma.$transaction([
-      prisma.allocation.deleteMany({ where: { bookingId: booking.id } }),
-      prisma.booking.update({ where: { id: booking.id }, data: { status: 'EXPIRED', verifyTokenHash: null, verifyCodeHmac: null, pendingIpHash: null } })
+      prisma.allocation.deleteMany({ where: { bookingId: outcome.booking.id } }),
+      prisma.booking.update({ where: { id: outcome.booking.id }, data: { status: 'EXPIRED', verifyTokenHash: null, verifyCodeHmac: null, pendingIpHash: null } })
     ])
-    await audit(prisma, { eventId: event.id, bookingId: booking.id, actor: 'system', action: 'mail-failed' })
+    await audit(prisma, { eventId: event.id, bookingId: outcome.booking.id, actor: 'system', action: 'mail-failed' })
     return { kind: 'mail-failed' }
   }
-  return { kind: 'reserved', bookingId: booking.id, placeLabel: label, expiresAt, email: input.email }
+  return { kind: 'reserved', bookingId: outcome.booking.id, placeLabel: label, expiresAt, email: input.email }
 }
 
 export type ConfirmResult =
@@ -134,6 +145,7 @@ export type ConfirmResult =
   | { kind: 'wrong-code' }
   | { kind: 'locked' }
   | { kind: 'invalid' }
+  | { kind: 'closed' }
 
 /** Tisch-Label der (einzigen) Allocation einer Buchung im Modus TABLE. */
 export async function tableOf(bookingId: string): Promise<{ id: string; key: string; label: string; capacity: number } | null> {
@@ -155,7 +167,7 @@ function verifiable(now: Date): Prisma.BookingWhereInput {
  */
 async function markWaitlisted(booking: Booking, now: Date): Promise<ConfirmResult> {
   const updated = await prisma.booking.updateMany({
-    where: { id: booking.id, status: 'WAITLISTED', emailVerifiedAt: null, expiresAt: { gt: now } },
+    where: { id: booking.id, status: 'WAITLISTED', emailVerifiedAt: null, expiresAt: { gt: now }, duplicate: false },
     data: { emailVerifiedAt: now, waitlistedAt: now, expiresAt: null, verifyTokenHash: null, verifyCodeHmac: null, verifyAttempts: 0, pendingIpHash: null }
   })
   if (updated.count === 0) return explain(booking.id, now)
@@ -165,11 +177,19 @@ async function markWaitlisted(booking: Booking, now: Date): Promise<ConfirmResul
   return { kind: 'waitlisted', bookingId: booking.id, eventId: booking.eventId, manageTokenVersion: booking.manageTokenVersion }
 }
 
-/** PENDING (mit gültiger Frist) -> CONFIRMED, Geheimnisse löschen, Bestätigungsmail mit .ics. */
+/**
+ * PENDING (mit gültiger Frist) -> CONFIRMED, Geheimnisse löschen, Bestätigungsmail mit .ics. Eine Dublette (S-03)
+ * nie. Eine Reservierung von der öffentlichen Seite nur, solange die Buchung offen ist (Audit S-08 b): Nach „Buchung
+ * schließen“ plant die Verwaltung mit dem Stand; die Reservierung verfällt mit ihrer Frist.
+ */
 async function markConfirmed(booking: Booking, now: Date): Promise<ConfirmResult> {
   if (booking.status === 'WAITLISTED') return markWaitlisted(booking, now)
+  if (booking.source === 'PUBLIC') {
+    const event = await prisma.event.findUniqueOrThrow({ where: { id: booking.eventId }, select: { status: true } })
+    if (event.status !== 'OPEN') return { kind: 'closed' }
+  }
   const updated = await prisma.booking.updateMany({
-    where: { id: booking.id, status: 'PENDING', expiresAt: { gt: now } },
+    where: { id: booking.id, status: 'PENDING', expiresAt: { gt: now }, duplicate: false },
     data: {
       status: 'CONFIRMED', emailVerifiedAt: now, expiresAt: null, verifyTokenHash: null, verifyCodeHmac: null,
       verifyAttempts: 0, pendingIpHash: null
@@ -227,12 +247,11 @@ export async function confirmByCode(bookingId: string, input: string, now = new 
   })
   if (counted.count === 0) {
     const reason = await explain(bookingId, now)
-    // Eine unbekannte id sieht aus wie ein falscher Code (Schein-id aus reserveTable).
+    // Eine unbekannte id sieht aus wie ein falscher Code.
     return reason.kind === 'invalid' ? { kind: 'wrong-code' } : reason
   }
   const booking = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId } })
-  // Bewusst ohne "noch N Versuche": Bei einer Schein-id (siehe reserveTable) ließe sich sonst am
-  // gleichbleibenden Zähler erkennen, dass nichts reserviert wurde.
+  // Eine Dublette (S-03) hat keinen Code - jeder Versuch zählt und sperrt wie bei einer echten Reservierung.
   if (!codeMatches(booking.id, input, booking.verifyCodeHmac)) {
     return booking.verifyAttempts < CODE_MAX_ATTEMPTS ? { kind: 'wrong-code' } : { kind: 'locked' }
   }
@@ -241,11 +260,21 @@ export async function confirmByCode(bookingId: string, input: string, now = new 
 
 /**
  * Neuer Link und Code an dieselbe Adresse, alter wird ungültig, Versuchszähler auf 0. Verlängert den
- * Verfall NICHT (sonst ließe sich ein Tisch beliebig lange blockieren). Antwortet immer gleich.
+ * Verfall NICHT (sonst ließe sich ein Tisch beliebig lange blockieren). Antwortet immer gleich - die Action wartet
+ * den Versand nicht ab. Bei einer Dublette (S-03) geht der Hinweis auf die bestehende Buchung noch einmal hinaus.
  */
 export async function resendVerification(bookingId: string, now = new Date()): Promise<void> {
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, ...verifiable(now) }, include: { event: true } })
   if (!booking || !booking.expiresAt) return
+  if (booking.duplicate) {
+    await prisma.booking.update({ where: { id: booking.id }, data: { verifyAttempts: 0 } })
+    await audit(prisma, { eventId: booking.eventId, bookingId: booking.id, actor: 'customer', action: 'verification-resent' })
+    const existing = booking.email
+      ? await prisma.booking.findFirst({ where: { eventId: booking.eventId, email: booking.email, ...emailBlockingWhere(now) } })
+      : null
+    if (existing) await sendAlreadyBookedMail(booking.event, existing)
+    return
+  }
   const verify = newVerifyToken()
   const code = newVerifyCode(booking.id)
   await prisma.booking.update({ where: { id: booking.id }, data: { verifyTokenHash: verify.hash, verifyCodeHmac: code.hmac, verifyAttempts: 0 } })
@@ -282,6 +311,8 @@ export async function loadManagedBooking(bookingId: string, token: string): Prom
 
 export type ChangeResult = { ok: true; changed: boolean } | { ok: false; errors: string[] }
 
+export const CHANGES_CLOSED = 'Die Buchung ist geschlossen – Tisch, Plätze und Angaben lassen sich hier nicht mehr ändern. Bitte wende dich an die Veranstalter*innen. Stornieren kannst du weiterhin.'
+
 /**
  * Änderung über den Verwaltungslink: Kontakt, Personenzahl, Tisch - bis zur Änderungsfrist. Ein
  * Tischwechsel läuft in einer Transaktion (alte Allocation löschen, neue einfügen); ist der neue
@@ -292,6 +323,9 @@ export async function changeBooking(
 ): Promise<ChangeResult> {
   const { event } = managed
   if (managed.status !== 'CONFIRMED') return { ok: false, errors: ['Diese Buchung ist storniert.'] }
+  // Nach „Buchung schließen“ (oder im Entwurf, im Archiv) plant die Verwaltung mit dem Stand (Audit S-08 a).
+  // Stornieren bleibt möglich.
+  if (event.status !== 'OPEN') return { ok: false, errors: [CHANGES_CLOSED] }
   if (!canSelfEdit(event, now)) return { ok: false, errors: ['Die Frist für Änderungen ist abgelaufen. Bitte wende dich an die Veranstalter*innen.'] }
 
   // Aus einer Zusage (source RSVP): Name und Personenzahl kommen aus rsvp-app - die Personenzahl ist die
@@ -315,17 +349,27 @@ export async function changeBooking(
   const taken = event.mode === 'SEAT' ? 'Mindestens einer der Plätze wurde gerade vergeben. Bitte wähle neu.' : `${target.label} wurde gerade vergeben. Bitte wähle einen anderen Tisch.`
   try {
     await prisma.$transaction(async tx => {
-      if (!samePlaces(managed.places, target.places) && !(await setAllocations(tx, event.id, managed.id, target.places, now))) throw new PlacesTaken()
-      await tx.booking.update({
-        where: { id: managed.id },
+      // Bedingtes Update ZUERST (Audit S-06, wie adminChangeBooking): Es schreibt und sperrt damit, und es erkennt
+      // ein gleichzeitiges Storno - sonst bekäme die stornierte Buchung danach noch eine Belegung.
+      const claimed = await tx.booking.updateMany({
+        where: { id: managed.id, status: 'CONFIRMED' },
         data: {
           name: change.name, phone: change.phone, note: change.note, partySize,
           ...(calendarRelevant(changes) ? { icsSequence: { increment: 1 } } : {})
         }
       })
+      if (claimed.count === 0) throw new NotActive()
+      if (!samePlaces(managed.places, target.places)) {
+        // Was einem wartenden Eintrag zusteht, ist auch für einen Wechsel vergeben (S-01).
+        const own = new Set(managed.places.map(place => place.key))
+        const claims = await waitlistClaims(event, now, tx)
+        if (target.places.some(place => !own.has(place.key) && claims.has(place.key))) throw new PlacesTaken()
+        if (!(await setAllocations(tx, event.id, managed.id, target.places, now))) throw new PlacesTaken()
+      }
       await audit(tx, { eventId: event.id, bookingId: managed.id, actor: 'customer', action: 'changed', diff: auditDiff(changes) })
     })
   } catch (error) {
+    if (error instanceof NotActive) return { ok: false, errors: ['Diese Buchung ist storniert.'] }
     if (isUniqueViolation(error) || error instanceof PlacesTaken) return { ok: false, errors: [taken] }
     throw error
   }

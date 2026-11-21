@@ -6,7 +6,8 @@ import { notFound } from 'next/navigation'
 import { formatDateTime, formatRange } from '../../../lib/timezone'
 import { bookingSecretsConfigured } from '../../../lib/booking-tokens'
 import { canSelfEdit, selfEditDeadline } from '../../../lib/events/booking-rules'
-import { loadManagedBooking } from '../../../lib/events/booking'
+import { CHANGES_CLOSED, loadManagedBooking } from '../../../lib/events/booking'
+import { waitlistClaims } from '../../../lib/events/waitlist-plan'
 import { loadUnitStates } from '../../../lib/events/store'
 import { seatPickerData } from '../../../lib/events/places'
 import { parseLayout } from '../../../lib/floorplan/schema'
@@ -37,6 +38,9 @@ export default async function ManagePage({ params, searchParams }: {
   const { event } = booking
   const now = new Date()
   const editable = booking.status === 'CONFIRMED' && canSelfEdit(event, now)
+  // Nach „Buchung schließen“ nur noch stornieren (Audit S-08 a), ein Angebot nicht mehr annehmen (S-08 b).
+  const changeable = editable && event.status === 'OPEN'
+  const bookable = event.status === 'OPEN'
   // Warteliste (Konzept Abschnitt 5): Eintrag, offenes Angebot, beendeter Eintrag.
   const waiting = booking.status === 'WAITLISTED'
   const offerOpen = booking.status === 'OFFERED' && booking.expiresAt !== null && booking.expiresAt > now
@@ -49,11 +53,13 @@ export default async function ManagePage({ params, searchParams }: {
 
   let tables: { key: string; label: string; capacity: number }[] = []
   const layout = parseLayout(event.layout)
-  const seatData = editable && event.mode === 'SEAT' && layout.ok ? await seatPickerData(event, now, { ownBookingId: booking.id }) : null
-  if (editable && !seatData) {
+  // Was einem wartenden Eintrag zusteht, ist für einen Wechsel nicht frei (Audit S-01).
+  const claims = changeable ? await waitlistClaims(event, now) : new Set<string>()
+  const seatData = changeable && event.mode === 'SEAT' && layout.ok ? await seatPickerData(event, now, { ownBookingId: booking.id, claimed: claims }) : null
+  if (changeable && !seatData) {
     const { units, states } = await loadUnitStates(event.id, now)
     tables = units
-      .filter(unit => unit.kind === 'TABLE' && unit.bookable && (unit.key === booking.table?.key || states.get(unit.key) === 'free'))
+      .filter(unit => unit.kind === 'TABLE' && unit.bookable && (unit.key === booking.table?.key || (states.get(unit.key) === 'free' && !claims.has(unit.key))))
       .filter(unit => rsvpParty === null || unit.capacity >= rsvpParty)
       .map(unit => ({ key: unit.key, label: unit.label, capacity: unit.capacity }))
       .sort((a, b) => a.label.localeCompare(b.label, 'de', { numeric: true }))
@@ -121,14 +127,17 @@ export default async function ManagePage({ params, searchParams }: {
               {booking.placeLabel}: für euch reserviert bis <strong>{formatDateTime(booking.expiresAt!, event.timezone)}</strong>.
               Nimmst du das Angebot bis dahin nicht an, geht es an die nächste Gruppe.
             </p>
-            <ManageButtonForm action={acceptOfferAction} bookingId={booking.id} token={token} label="Angebot annehmen" primary />
+            {bookable
+              ? <ManageButtonForm action={acceptOfferAction} bookingId={booking.id} token={token} label="Angebot annehmen" primary />
+              : <Notice tone="info">Die Buchung ist inzwischen geschlossen – das Angebot lässt sich nicht mehr annehmen. Bei Fragen wende dich an die Veranstalter*innen.</Notice>}
             <ManageButtonForm action={declineOfferAction} bookingId={booking.id} token={token} label="Angebot ablehnen" confirmMessage="Angebot wirklich ablehnen? Dein Eintrag auf der Warteliste endet damit." />
           </div>
         )}
 
         {editable ? (
           <>
-            <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 space-y-3">
+            {!changeable && <Notice tone="info">{CHANGES_CLOSED}</Notice>}
+            {changeable && <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 space-y-3">
               <h2 className="font-semibold">Buchung ändern</h2>
               <p className="text-sm text-gray-600 dark:text-gray-400">Möglich bis {formatDateTime(selfEditDeadline(event), event.timezone)}.</p>
               <ChangeForm values={{
@@ -139,7 +148,7 @@ export default async function ManagePage({ params, searchParams }: {
                   seats: seatData.seats, groups: seatData.groups, initial: booking.places.map(p => p.key), max: rsvpParty ?? event.maxSeatsPerBooking
                 } : undefined
               }} />
-            </div>
+            </div>}
             <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 space-y-2">
               <h2 className="font-semibold">Stornieren</h2>
               <CancelForm bookingId={booking.id} token={token} />

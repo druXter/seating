@@ -5,7 +5,7 @@ import { isMailConfigured } from '../mail'
 import { sendCancelledMail, sendConfirmedMail } from '../booking-mail'
 import { tableFits } from '../events/occupancy'
 import { checkSeats, describePlaces, placeLabelOf, setAllocations, type Place } from '../events/places'
-import { audit, isUniqueViolation, lockEvent, type Actor } from '../events/booking-tx'
+import { audit, isUniqueViolation, lockEvent, type Actor, type Tx } from '../events/booking-tx'
 import { PlacesTaken } from '../events/booking'
 import { rsvpSecret, seatingOrigin } from './config'
 import { verifyMessage, type Message } from './token'
@@ -36,7 +36,31 @@ export function verifySeatLink(token: string, event: Pick<Event, 'id' | 'rsvpEve
   const secret = rsvpSecret()
   if (!secret) return null
   const message = verifyMessage(token, 'seat-link', { secret, audience: seatingOrigin(), now })
+  // rsvp-app stellt den Link für 15 Minuten aus; mehr wird nicht angenommen (Audit S-04) - die übrigen Nachrichten
+  // dürfen bis zu einer Stunde gelten (token.ts).
+  if (message && message.exp - message.iat > SEAT_LINK_MAX_SECONDS) return null
   return message && linkedTo(event, message) ? message : null
+}
+
+/** Höchste Gültigkeit eines Links zur Platzwahl (so lange, wie rsvp-app ihn ausstellt). */
+export const SEAT_LINK_MAX_SECONDS = 15 * 60
+
+/**
+ * Ist der Link älter als der letzte Stand der Zusage, den rsvp-app gemeldet hat (Audit S-04)? Der Link ist ein
+ * Nachweis mit Verfallsdatum, kein Blick auf den aktuellen Stand: Wer zusagt, den Link holt und wieder absagt, bucht
+ * mit dem alten Link sonst einen Platz ohne Zusage. iat hat nur Sekunden: Eine Änderung aus derselben Sekunde wie
+ * der Link gilt als älter - eine Absage aus derselben Sekunde aber als neuer (im Zweifel nicht buchen). Ein Link,
+ * der nach einer Absage entstand, gilt: rsvp-app stellt ihn nur für eine gültige Zusage aus, auch wenn die Meldung
+ * „wieder zugesagt“ (best effort) nicht ankam.
+ */
+export async function seatLinkOutdated(eventId: string, link: SeatLink, db: Tx | typeof prisma = prisma): Promise<boolean> {
+  const state = await db.rsvpGuestState.findUnique({
+    where: { eventId_externalRef: { eventId, externalRef: externalRefOf(link.rsvpEventId, link.rsvpId) } },
+    select: { attending: true, syncedAt: true }
+  })
+  if (!state) return false
+  const linkAt = link.iat * 1000
+  return state.syncedAt.getTime() > linkAt || (!state.attending && state.syncedAt.getTime() >= linkAt)
 }
 
 /** Prüft einen Link zur Platzwahl für genau dieses Event (Signatur, Art, Empfänger, Frist, Verknüpfung, Zugang). */
@@ -52,6 +76,7 @@ export function activeRsvpBooking(eventId: string, rsvpEventId: string, rsvpId: 
 
 export type RsvpBookResult =
   | { kind: 'booked' | 'existing'; booking: Booking }
+  | { kind: 'outdated' }
   | { kind: 'taken' }
   | { kind: 'unfit'; message: string }
 
@@ -76,6 +101,7 @@ export async function bookViaRsvp(event: Event, link: SeatLink, unitKeys: string
   const externalRef = externalRefOf(link.rsvpEventId, link.rsvpId)
   const existing = await activeRsvpBooking(event.id, link.rsvpEventId, link.rsvpId)
   if (existing) return { kind: 'existing', booking: existing }
+  if (await seatLinkOutdated(event.id, link)) return { kind: 'outdated' }
 
   const resolved = await resolve(event, unitKeys, partySize, now)
   if (!resolved.ok) return { kind: 'unfit', message: resolved.message }
@@ -88,6 +114,8 @@ export async function bookViaRsvp(event: Event, link: SeatLink, unitKeys: string
       // Nach der Sperre erneut: ein zweiter, gleichzeitiger Klick mit demselben Link bucht nicht doppelt.
       const again = await tx.booking.findFirst({ where: { eventId: event.id, externalRef, status: 'CONFIRMED' } })
       if (again) return { kind: 'existing', booking: again }
+      // Und eine Absage, die gerade eben kam, gilt auch hier (S-04).
+      if (await seatLinkOutdated(event.id, link, tx)) return { kind: 'outdated' }
       const booking = await tx.booking.create({
         data: {
           eventId: event.id, status: 'CONFIRMED', source: 'RSVP', name: link.name, email: link.email, partySize,
@@ -161,6 +189,7 @@ export type ChangeOutcome = 'ignored' | 'stale' | 'noted' | 'cancelled' | 'updat
 export async function applyRsvpChange(message: Message<'rsvp-change'>, now = new Date()): Promise<ChangeOutcome> {
   const event = await prisma.event.findUnique({ where: { id: message.seatingEventId } })
   if (!event || !linkedTo(event, message)) return 'ignored'
+  await recordRsvpState(event.id, message)
   if (event.mode === 'ASSIGNED') {
     await prisma.event.update({ where: { id: event.id }, data: { rsvpChangedAt: now } })
     return 'noted'
@@ -176,6 +205,23 @@ export async function applyRsvpChange(message: Message<'rsvp-change'>, now = new
   }
   await updateRsvpBooking(booking, message, sentAt)
   return 'updated'
+}
+
+/**
+ * Stand einer Zusage festhalten - auch ohne Buchung (Audit S-04, RsvpGuestState). Eine ältere Meldung als die
+ * gespeicherte ändert nichts. Ohne Namen und Adresse.
+ */
+async function recordRsvpState(eventId: string, message: Message<'rsvp-change'>) {
+  const externalRef = externalRefOf(message.rsvpEventId, message.rsvpId)
+  const data = { attending: message.attending, partySize: partySizeOf(message), syncedAt: new Date(message.iat * 1000) }
+  const updated = await prisma.rsvpGuestState.updateMany({ where: { eventId, externalRef, syncedAt: { lte: data.syncedAt } }, data })
+  if (updated.count > 0) return
+  try {
+    await prisma.rsvpGuestState.create({ data: { eventId, externalRef, ...data } })
+  } catch (error) {
+    // Schon vorhanden: entweder neuer als diese Meldung (dann bleibt er) oder gleichzeitig angelegt.
+    if (!isUniqueViolation(error)) throw error
+  }
 }
 
 /** Kurzbeschreibung der Plätze je Zusage (für die Rückmeldung an rsvp-app). */

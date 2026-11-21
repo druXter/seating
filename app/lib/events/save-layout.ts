@@ -55,9 +55,9 @@ export async function replaceEventLayout(eventId: string, baseVersion: number, l
       // Nach Schritt 2 hält jede verbliebene Allocation ihre Einheit (CONFIRMED oder noch gültig).
       const allocations = await tx.allocation.findMany({
         where: { eventId, booking: { status: { in: ['CONFIRMED', ...HOLDING_STATUSES] } } },
-        select: { unit: { select: { key: true, label: true } }, booking: { select: { partySize: true } } }
+        select: { unit: { select: { key: true, label: true, bookable: true } }, booking: { select: { partySize: true } } }
       })
-      const errors = checkLayoutChange(units, allocations.map(a => ({ key: a.unit.key, label: a.unit.label, partySize: a.booking.partySize })))
+      const errors = checkLayoutChange(units, allocations.map(a => ({ key: a.unit.key, label: a.unit.label, partySize: a.booking.partySize, bookable: a.unit.bookable })))
       if (errors.length > 0) throw new Rejected(errors)
 
       await tx.event.update({ where: { id: eventId }, data: { layout } })

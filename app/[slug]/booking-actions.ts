@@ -2,6 +2,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { powError } from 'suite-kit'
 import { prisma } from '../lib/prisma'
 import { formString } from '../lib/form'
@@ -39,6 +40,7 @@ export type CodeState =
 export type ResendState = { sent: true } | { sent: false; message: string } | null
 
 const BUSY = 'Zu viele Versuche in kurzer Zeit. Bitte warte etwas und versuche es dann erneut.'
+const CONFIRM_CLOSED = 'Die Buchung ist inzwischen geschlossen – die Reservierung lässt sich nicht mehr bestätigen. Bei Fragen wende dich an die Veranstalter*innen.'
 
 async function bookableEvent(eventId: string) {
   const event = eventId ? await prisma.event.findUnique({ where: { id: eventId } }) : null
@@ -70,6 +72,8 @@ export async function reserveAction(_previous: ReserveState, formData: FormData)
         expiresAtText: formatDeadline(result.expiresAt, event.timezone)
       }
     case 'taken':
+      // Vielleicht steht das Ziel einem wartenden Eintrag zu (Audit S-01) - dann kommt das Angebot jetzt.
+      afterBookingChange(event.id)
       return { step: 'form', errors: [event.mode === 'SEAT' ? 'Mindestens einer der Plätze wurde gerade vergeben. Bitte wähle neu – der Plan ist aktualisiert.' : 'Dieser Tisch wurde gerade vergeben. Bitte wähle einen anderen – der Plan ist aktualisiert.'] }
     case 'unfit':
       return { step: 'form', errors: [result.message] }
@@ -133,6 +137,8 @@ export async function confirmCodeAction(_previous: CodeState, formData: FormData
       return { kind: 'error', message: 'Die Reservierung ist abgelaufen, der Tisch ist wieder frei. Bitte buche neu.' }
     case 'locked':
       return { kind: 'error', message: 'Zu viele falsche Codes. Fordere unten eine neue Mail an oder nutze den Link aus der Mail.' }
+    case 'closed':
+      return { kind: 'error', message: CONFIRM_CLOSED }
     default:
       return { kind: 'error', message: 'Der Code stimmt nicht. Bitte prüfe die Mail.' }
   }
@@ -143,8 +149,9 @@ export async function resendAction(_previous: ResendState, formData: FormData): 
   const ip = await clientIp()
   if (!(await reserve(resendRules(ip, bookingId)))) return { sent: false, message: BUSY }
   if (!bookingAvailable()) return { sent: false, message: 'Die Online-Buchung ist gerade nicht möglich.' }
-  await resendVerification(bookingId)
-  // Immer dieselbe Antwort - unabhängig davon, ob es die Reservierung (noch) gibt.
+  // Immer dieselbe Antwort - unabhängig davon, ob es die Reservierung (noch) gibt - und ohne auf den Versand zu
+  // warten: Sonst verriete die Dauer, ob hinter der id eine Reservierung steht (Audit S-03, Muster W-01).
+  after(() => resendVerification(bookingId).catch(error => console.error('[resend] Fehler:', error)))
   return { sent: true }
 }
 

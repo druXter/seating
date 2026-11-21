@@ -5,6 +5,7 @@
 //   node auskunft.js <adresse>                  alles zu dieser Adresse als JSON auf stdout
 //   node auskunft.js <adresse> --loeschen       zeigt, was gelöscht würde - ändert nichts
 //   node auskunft.js <adresse> --loeschen --ja  löscht
+//   ... --mit-unbestaetigten                    löscht auch unbestätigte Treffer (siehe unten)
 //
 // Docker: docker compose exec -T seating node auskunft.js anna@example.org
 // Für alle Tools auf einmal: suite-kit/scripts/auskunft.sh
@@ -14,10 +15,18 @@
 // Notizen und die Namen der Personen am Platz verschwinden, die Plätze bleiben belegt (sonst rückten Plätze ohne
 // Zutun der Verwaltung frei). Das Änderungsprotokoll der Buchung (enthält alte Werte) und Mails an die Adresse werden
 // gelöscht. Verwaltungskonten löscht es nie, nur einen Hinweis.
+//
+// Unbestätigte Treffer: Eine Reservierung oder ein Eintrag auf der Warteliste von der öffentlichen Seite, deren Adresse
+// nie bestätigt wurde, kann ein Dritter angelegt haben (Tippfehler oder Absicht) - dann gehören Name, Telefon und
+// Anmerkung darin nicht der anfragenden Person. Das Skript kennzeichnet sie (unbestaetigt: true), nennt sie in den
+// Hinweisen und anonymisiert sie nur mit --mit-unbestaetigten (docs/AUDIT-2026-11.md, S-12; wie R-12 in rsvp-app).
 const { PrismaClient } = require('@prisma/client');
 
 const TOOL = 'seating';
 const prisma = new PrismaClient();
+const WITH_UNCONFIRMED = process.argv.includes('--mit-unbestaetigten');
+/** Von der öffentlichen Seite, Adresse nie bestätigt - kann von einem Dritten stammen. */
+const unconfirmed = b => b.source === 'PUBLIC' && !b.emailVerifiedAt;
 
 /** Technisches, das keine Auskunft braucht und nicht hinausgehört (Tokens, Hashes, Push-Schlüssel). */
 const SECRET_KEYS = /(token|hash|secret|hmac|nonce|enc)$|^p256dh$|^auth$|^endpoint$/i;
@@ -40,7 +49,7 @@ async function run({ collect, report, plan, erase, hints }) {
   const [rawEmail, ...flags] = process.argv.slice(2);
   const email = (rawEmail ?? '').trim().toLowerCase();
   if (!email.includes('@')) {
-    console.error('Aufruf: node auskunft.js <adresse> [--loeschen [--ja]]');
+    console.error('Aufruf: node auskunft.js <adresse> [--loeschen [--ja]] [--mit-unbestaetigten]');
     process.exit(1);
   }
   const found = await collect(email);
@@ -74,16 +83,28 @@ async function collect(email) {
 }
 
 function report({ users, bookings, mailLogs }) {
-  return { verwaltungskonten: users, buchungen: bookings, mailprotokoll: mailLogs };
+  return { verwaltungskonten: users, buchungen: bookings.map(b => ({ ...b, unbestaetigt: unconfirmed(b) })), mailprotokoll: mailLogs };
+}
+
+/** Was gelöscht wird: unbestätigte Treffer nur mit --mit-unbestaetigten. */
+function erasable(bookings) {
+  return WITH_UNCONFIRMED ? bookings : bookings.filter(b => !unconfirmed(b));
 }
 
 function plan({ bookings, mailLogs }) {
-  return { buchungenAnonymisiert: bookings.length, mailprotokoll: mailLogs.length };
+  const kept = bookings.length - erasable(bookings).length;
+  return { buchungenAnonymisiert: erasable(bookings).length, unbestaetigtBehalten: kept, mailprotokoll: mailLogs.length };
 }
 
 function hints({ users, bookings }) {
   const notes = [];
   if (users.length) notes.push('Verwaltungskonto vorhanden: wird nicht automatisch gelöscht (daran hängen Raumpläne und Events). Löschen über „Konten“ einer Admin-Person.');
+  const open = bookings.filter(unconfirmed);
+  if (open.length) {
+    notes.push(`Unbestätigte Adresse: ${open.length} Reservierung(en) bzw. Eintrag/Einträge unter dieser Adresse wurden nie bestätigt (${open.map(b => `„${b.name}“`).join(', ')}, im JSON unbestaetigt: true): ` +
+      'Die Adresse kann ein Dritter eingetippt haben - vor der Herausgabe prüfen, ob die Angaben der anfragenden Person gehören. ' +
+      (WITH_UNCONFIRMED ? 'Sie werden mit anonymisiert (--mit-unbestaetigten).' : 'Beim Löschen bleiben sie stehen, außer mit --mit-unbestaetigten.'));
+  }
   const now = new Date();
   for (const b of bookings) {
     if (b.event.endsAt > now && !['CANCELLED', 'EXPIRED'].includes(b.status)) {
@@ -93,7 +114,8 @@ function hints({ users, bookings }) {
   return notes;
 }
 
-async function erase({ bookings, mailLogs }) {
+async function erase({ bookings: all, mailLogs }) {
+  const bookings = erasable(all);
   const ids = bookings.map(b => b.id);
   await prisma.$transaction([
     prisma.booking.updateMany({

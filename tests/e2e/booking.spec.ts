@@ -197,19 +197,24 @@ test('eine Buchung pro Adresse: Seite verrät nichts, Hinweis geht an die Adress
 
   await reserveViaUi(page, event.slug, 'Tisch 2', { email, partySize: 3 })
   await expect(page.getByText(`Wir haben eine Mail an ${email} geschickt`)).toBeVisible()
-  expect(await prisma.booking.count({ where: { eventId: event.id, email } })).toBe(1)
+  // Eine zweite Buchung entsteht nicht - aber eine Dublette, die Tisch 2 bis zur Frist hält wie jede Reservierung
+  // (Audit S-03: sonst verriete der Plan, dass die Adresse schon gebucht hat). Bestätigen lässt sie sich nicht.
+  expect(await prisma.booking.count({ where: { eventId: event.id, email, duplicate: false } })).toBe(1)
+  const duplicate = await prisma.booking.findFirstOrThrow({ where: { eventId: event.id, email, duplicate: true }, include: { allocations: { include: { unit: true } } } })
+  expect(duplicate).toMatchObject({ status: 'PENDING', verifyTokenHash: null, verifyCodeHmac: null })
+  expect(duplicate.allocations.map(a => a.unit.key)).toEqual(['t2'])
   const notice = await waitForMail(email)
   expect(notice.subject).toBe('Deine Buchung – Testevent')
   expect(manageLinkOf(notice.text ?? '')).toContain(`/b/${existing.id}/${manageToken(existing.id, 1)}`)
-  // Die Schein-Reservierung verhält sich bei der Code-Eingabe wie eine echte mit falschem Code.
+  // Die Dublette verhält sich bei der Code-Eingabe wie eine echte Reservierung mit falschem Code.
   await page.getByLabel('Code aus der Mail').fill('123456')
   await page.getByRole('button', { name: 'Bestätigen' }).click()
   await expect(page.getByText('Der Code stimmt nicht.')).toBeVisible()
 
   // Positivkontrolle: abgeschaltet sind mehrere Buchungen möglich.
   await prisma.event.update({ where: { id: event.id }, data: { oneBookingPerEmail: false } })
-  await reserveViaUi(page, event.slug, 'Tisch 2', { email, partySize: 3 })
-  expect(await prisma.booking.count({ where: { eventId: event.id, email } })).toBe(2)
+  await reserveViaUi(page, event.slug, 'Tisch 3', { email, partySize: 3 })
+  expect(await prisma.booking.count({ where: { eventId: event.id, email, duplicate: false } })).toBe(2)
 })
 
 test('Obergrenze unbestätigter Reservierungen pro IP und Drosselung pro IP', async ({ page }) => {

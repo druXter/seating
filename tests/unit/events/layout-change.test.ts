@@ -26,6 +26,15 @@ describe('checkLayoutChange', () => {
     expect(checkLayoutChange([unit('t1', { bookable: false })], occupied)[0]).toContain('nicht buchbar')
   })
 
+  it('eine schon nicht buchbare, aber von der Verwaltung vergebene Einheit hält das Speichern nicht auf', () => {
+    // Beobachtung im Audit 2026-11: Vorher lehnte jedes Speichern des Plans ab, obwohl sich nichts geändert hatte.
+    const assigned = [{ key: 't1', label: 'Tisch 1', partySize: 6, bookable: false }]
+    expect(checkLayoutChange([unit('t1', { bookable: false })], assigned)).toEqual([])
+    // Gegenprobe: entfernen oder zu klein machen geht weiterhin nicht
+    expect(checkLayoutChange([], assigned)).toHaveLength(1)
+    expect(checkLayoutChange([unit('t1', { bookable: false, capacity: 4 })], assigned)[0]).toContain('mit 6 Personen belegt')
+  })
+
   it('freie Einheiten dürfen sich beliebig ändern', () => {
     expect(checkLayoutChange([unit('t1')], [])).toEqual([])
   })

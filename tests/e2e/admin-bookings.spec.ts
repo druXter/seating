@@ -238,7 +238,9 @@ test('unbestätigt: erneut senden mit und ohne neue Frist, E-Mail korrigieren (a
   expect(await mailsTo(typo)).toHaveLength(2)
   expect(await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } })).toMatchObject({ email: fixed, status: 'PENDING' })
   const audit = await prisma.auditLog.findFirstOrThrow({ where: { bookingId: booking.id, action: 'email-corrected' } })
-  expect(audit.diff).toMatchObject({ email: { from: typo, to: fixed }, renewedExpiry: true })
+  // Die alte Adresse steht nicht im Verlauf (Audit S-12) - sie gehört vermutlich jemand anderem.
+  expect(audit.diff).toMatchObject({ email: { from: null, to: fixed }, renewedExpiry: true })
+  expect(JSON.stringify(audit.diff)).not.toContain(typo)
 
   // Manuell bestätigen: Bestätigungsmail mit Verwaltungslink, Adresse gilt nicht als von der Person bestätigt.
   await page.getByRole('button', { name: 'Manuell bestätigen' }).click()

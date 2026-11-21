@@ -211,7 +211,8 @@ test('Webhook: Absage storniert mit Mail, ältere Meldung wird ignoriert, ungül
   const audit = await prisma.auditLog.findFirst({ where: { bookingId: booking.id, action: 'rsvp-cancelled' } })
   expect(audit?.actor).toBe('rsvp')
 
-  // Wieder zugesagt: neuer Link bucht neu.
+  // Wieder zugesagt (rsvp-app meldet das): neuer Link bucht neu.
+  expect((await webhook(page, event, { rsvpId: max.rsvpId, attending: true })).status()).toBe(200)
   await page.goto(seatLink(event, max))
   await expect(page.getByRole('button', { name: 'Tisch wählen' })).toBeVisible()
 })
@@ -303,7 +304,9 @@ test('Link zu einem Event ohne Platzwahl über Zusagen: Hinweis statt „ungült
   await expect(page.getByRole('link', { name: 'Seite der Veranstaltung' })).toHaveAttribute('href', `/${open.slug}`)
   await prisma.event.update({ where: { id: open.id }, data: { status: 'DRAFT' } })
   await page.goto(seatLink(open, erika))
-  await expect(page.getByText('Die Buchung ist gerade nicht geöffnet.')).toBeVisible()
+  // Entwurf: weder Titel noch Verweis (Audit S-10).
+  await expect(page.getByText('Die Platzwahl ist noch nicht geöffnet.')).toBeVisible()
+  await expect(page.getByText(open.title)).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Seite der Veranstaltung' })).toHaveCount(0)
 
   // Ungültige Links verraten weder Modus noch Zugang: dieselbe Meldung wie überall.

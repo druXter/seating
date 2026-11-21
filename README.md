@@ -135,7 +135,10 @@ Unter `/admin/plans` legen Creator und Admins wiederverwendbare Raumpläne an (M
   können andere Creator ihn ansehen, exportieren und duplizieren, aber nicht ändern.
 * **Hintergrundbild:** PNG, JPEG oder WebP bis 5 MB als Unterlage, Lage/Breite/Deckkraft im Editor. Die Dateiart wird am
   Inhalt erkannt (kein SVG). Gespeichert in `UPLOAD_DIR` (Standard `data/uploads`), ausgeliefert nur an Konten mit
-  Zugriff auf den Plan, mit `nosniff` und `Content-Security-Policy: sandbox`. Nicht Teil des Exports.
+  Zugriff auf den Plan, mit `nosniff` und `Content-Security-Policy: sandbox`. Nicht Teil des Exports. **Metadaten
+  (EXIF, XMP, IPTC, Kommentare) werden beim Hochladen entfernt** (`app/lib/image-metadata.ts`, ohne neu zu kodieren) –
+  Ort und Gerät eines Fotos wären bei einem sichtbaren Event sonst öffentlich. Damit fällt auch die Ausrichtung aus EXIF
+  weg: ein hochkant fotografiertes Bild vorher gerade drehen.
 
 ## Events
 
@@ -154,7 +157,10 @@ Warteliste, Mails, Zugang und rsvp-app; für Besitzer\*in und Admins dazu Freiga
   Wartelisten-Einträge gibt.
 * **Status** (Knöpfe in der Übersicht: Veröffentlichen, Buchung schließen bzw. wieder öffnen, Archivieren, Zurück zum
   Entwurf): Entwurf und Archiviert sind öffentlich nicht sichtbar (404), Konten mit Zugriff sehen eine Vorschau.
-  Veröffentlicht und Geschlossen sind sichtbar, Geschlossen ohne Buchungsmöglichkeit.
+  Veröffentlicht und Geschlossen sind sichtbar, Geschlossen ohne Buchungsmöglichkeit: Nach „Buchung schließen“ lassen
+  sich Tisch, Plätze und Angaben über den Verwaltungslink nicht mehr ändern (stornieren geht weiter), ein offenes
+  Angebot aus der Warteliste nicht mehr annehmen und eine unbestätigte Reservierung nicht mehr bestätigen – beide
+  verfallen mit ihrer Frist; wird wieder geöffnet, gelten sie bis dahin weiter.
 * **Einstellungen:** Adresse (Slug; reservierte Namen und vergebene Adressen werden abgelehnt), Zeiten in der Zeitzone
   des Events (vorerst immer Europe/Berlin, gespeichert in UTC), Buchungszeitraum, **Mindestbelegung** eines Tisches
   in % (50 = ein 8er-Tisch ab 4 Personen).
@@ -309,8 +315,13 @@ rsvp-app im selben Abschnitt eintragen. Erst mit beiden Einträgen gilt die Verk
     in rsvp-app ein ganzer Termin (oder eine Reihe) gelöscht, schickt rsvp-app für jede Zusage eine Absage – gebuchte
     Plätze werden also ebenso storniert. Die Rückmeldungen der Plätze, die Seating danach schickt, laufen dann ins
     Leere; das ist harmlos.
-  * Der Link aus rsvp-app ist 15 Minuten gültig. Ist er beim Buchen abgelaufen, verweist die Meldung darauf,
-    „Sitzplatz wählen“ in rsvp-app erneut zu öffnen.
+  * Der Link aus rsvp-app ist 15 Minuten gültig (länger gültige nimmt Seating nicht an). Ist er beim Buchen
+    abgelaufen, verweist die Meldung darauf, „Sitzplatz wählen“ in rsvp-app erneut zu öffnen.
+  * **Stand je Zusage** (`RsvpGuestState`, ohne Namen und Adresse): Jede Meldung aus rsvp-app hält fest, ob die
+    Zusage gilt und für wie viele – auch ohne Buchung. Ein Link, der älter ist als dieser Stand (etwa von vor einer
+    Absage oder vor einer geänderten Begleitung), bucht nicht mehr; die Seite bittet um einen frischen Link.
+  * Entwurf und Archiv zeigen auch mit gültigem Link weder Titel noch Plan („Die Platzwahl ist noch nicht geöffnet“).
+  * Wird die Verknüpfung geändert oder gelöst, bekommt der bisherige Termin einen leeren Stand der Plätze.
   * Keine Warteliste – dort wartet man in rsvp-app. Die öffentliche Seite zeigt nur den Plan.
 * **Sitzordnung** (Modus `ASSIGNED`): „Mit rsvp-app abgleichen“ holt die aktuellen Zusagen und zeigt **neue**,
   **geänderte** (Name, Begleitung dazu/weg) und **nicht mehr zugesagte**. Übernommen wird nur, was ausgewählt ist;
@@ -346,9 +357,11 @@ Events. Ältere Meldungen als die zuletzt angewandte (`iat`) werden ignoriert.
   Der Server prüft selbst, dass wirklich nichts frei ist, und drosselt wie beim Reservieren.
 * **Bestätigen** per Link oder Code wie beim Buchen, innerhalb von 24 Stunden – erst dann zählt der Eintrag. Die Mail
   „Du stehst auf der Warteliste“ enthält den persönlichen Link zum Austragen.
-* **Eine Buchung pro Adresse** zählt Einträge der Warteliste mit (ohne Hinweis auf der Seite, wie beim Buchen).
+* **Eine Buchung pro Adresse** zählt bestätigte Einträge der Warteliste mit (ohne Hinweis auf der Seite, wie beim Buchen).
 * **Angebot:** Wird ein Tisch frei, geht er an den am längsten wartenden Eintrag, zu dem er passt (Gruppengröße und
-  Mindestbelegung; kleinste freie Tische zuerst). Der Tisch ist dann für die Gruppe reserviert (Status „Angebot“,
+  Mindestbelegung; kleinste freie Tische zuerst). Er gehört dem Eintrag **sofort**, nicht erst, wenn der Durchlauf das
+  Angebot macht (`app/lib/events/waitlist-plan.ts`): Die öffentliche Seite zeigt ihn als belegt, Reservieren und
+  Tischwechsel lehnen ihn ab und stoßen das Angebot an. Der Tisch ist dann für die Gruppe reserviert (Status „Angebot“,
   öffentlich belegt), die Mail verlinkt die persönliche Seite mit „Angebot annehmen“ und „ablehnen“ (Buttons, GET
   ändert nichts). Die Frist ist die eingestellte Zahl Stunden, höchstens bis Buchungsschluss.
 * **Annehmen** → bestätigte Buchung mit Bestätigungsmail und `.ics`. **Ablehnen** oder **nicht reagiert** → der
@@ -372,11 +385,18 @@ Events. Ältere Meldungen als die zuletzt angewandte (`iat`) werden ignoriert.
   Verwaltungslink = HMAC mit `MANAGE_LINK_SECRET` aus Buchungs-id und Version, nicht gespeichert, bei Schlüsselwechsel
   gilt `MANAGE_LINK_SECRET_PREVIOUS` weiter. Alle Vergleiche mit konstanter Laufzeit.
 * **Erneut senden** erzeugt neuen Link und Code, setzt die Versuche zurück, verlängert die Reservierung aber nicht.
-* **Eine Buchung pro Adresse:** Die Seite antwortet genauso wie bei einer neuen Reservierung (sie verrät nicht, wer schon
-  gebucht hat); stattdessen bekommt die Adresse einen Hinweis mit dem Link zur bestehenden Buchung.
+* **Eine Buchung pro Adresse:** Gesperrt wird die Adresse nur durch das, was sie selbst bestätigt hat (Buchung, Angebot,
+  bestätigter Eintrag auf der Warteliste). Hat sie schon gebucht, entsteht trotzdem eine Reservierung, die den Tisch bis
+  zur Frist hält – als **Dublette**, die sich nicht bestätigen lässt; statt der Bestätigungsmail bekommt die Adresse
+  einen Hinweis mit dem Link zur bestehenden Buchung. So zeigen Antwort, Plan, Code-Eingabe und „erneut senden“ dasselbe
+  wie bei einer neuen Adresse – die Seite verrät nicht, wer schon gebucht hat. Unbestätigte Reservierungen und Einträge
+  derselben Adresse (vielleicht von jemand anderem eingetippt) sperren nicht, eine neue Anfrage **ersetzt** sie.
+* **Bestätigungsmail und Bestätigungsseite:** Die Mail an eine noch unbestätigte Adresse enthält keinen frei gewählten
+  Text (keinen Namen). Die Seite hinter dem Link zeigt alles, was mit dem Klick gilt – auch Telefon und Anmerkung.
 * **Drosselung** (eigene Tabelle `BookingThrottle`): Reservieren 10 pro IP und 5 pro E-Mail je Stunde, Code-Eingabe 30
-  pro IP je 15 Minuten, erneut senden 3 pro Buchung und 10 pro IP je Stunde; höchstens 3 gleichzeitig unbestätigte
-  Reservierungen pro IP und Event.
+  pro IP je 15 Minuten, erneut senden 3 pro Buchung und 10 pro IP je Stunde (die Antwort wartet den Versand nicht ab);
+  höchstens 3 gleichzeitig unbestätigte Reservierungen pro IP und Event, im Modus SEAT zusätzlich höchstens doppelt so
+  viele unbestätigte Plätze wie eine Buchung haben darf.
 * **Mailversand gescheitert:** Die Reservierung wird sofort wieder freigegeben – kein Tisch hängt an einer Mail, die nie
   ankommt. Jede Mail steht im `MailLog`, jede Änderung im `AuditLog` (angezeigt auf der Buchungsseite im Verwaltungsbereich).
 * **Ohne SMTP oder ohne Secrets** (je mindestens 32 Zeichen) ist das Buchen abgeschaltet – kein unsicherer Rückfall.
@@ -405,6 +425,13 @@ die App startet im Verwaltungsbereich. Buchende brauchen das nicht, jeder Event-
 * Bewusst **keine Push-Benachrichtigungen** und kein Offline-Betrieb.
 
 ## Sicherheit
+
+**Sicherheitsprüfung November 2026:** [docs/AUDIT-2026-11.md](docs/AUDIT-2026-11.md) – 12 Funde (5 mittel, 5 niedrig,
+2 Hinweise), keiner der Stufe „hoch“, keiner in der Rechteprüfung der Verwaltung. **Alle behoben** (S-02 und S-07 am
+16.11., die übrigen und die Beobachtungen am 21.11.2026; Abschnitt „Behebung“ im Bericht). Die Tests dazu
+(`tests/unit/audit-2026-11.test.ts`, `tests/e2e/audit-2026-11.spec.ts`, `tests/e2e/audit-2026-11-behebung.spec.ts`)
+bleiben als Regressionstests. Zwei Vorschläge an rsvp-app (Rückfrage „Zusage gültig?“ vor dem Buchen, nur bewiesene
+Adressen im Link) stehen in [TODO.md](TODO.md).
 
 Übernommen aus dem Abstimmungstool (Referenzimplementierung der Suite, siehe README von `suite-kit`):
 
@@ -466,8 +493,10 @@ prüft auf dem Server Konto, Zugriff auf das Event und dass die Buchung zu genau
   * Unbestätigt:
     * manuell bestätigen (die Adresse gilt dann nicht als von der Person bestätigt),
     * Bestätigungsmail erneut senden (wahlweise mit neuer Frist),
-    * **E-Mail-Adresse korrigieren**: nur solange unbestätigt, die alte Adresse bekommt nichts, eine Buchung pro
-      Adresse wird für die neue geprüft.
+    * **E-Mail-Adresse korrigieren**: nur solange unbestätigt, die alte Adresse bekommt nichts und steht auch nicht im
+      Verlauf, eine Buchung pro Adresse wird für die neue geprüft.
+    * Eine **Dublette** (die Adresse hat schon gebucht) ist gekennzeichnet und lässt sich weder bestätigen noch erneut
+      zur Bestätigung schicken – sie verfällt mit ihrer Frist.
   * Verwaltungslink anzeigen und neu erzeugen: Der alte wird ungültig, auch in Kalendereinträgen. Der neue geht
     wahlweise per Mail raus.
   * Stornieren (Mail mit `.ics` CANCEL wählbar) und endgültig löschen. Beim Löschen verschwinden auch Mail- und
@@ -524,6 +553,11 @@ Verwaltungskonten löscht das Skript nie (daran hängen Inhalte), es nennt sie i
 
 Findet Verwaltungskonto, Buchungen und das Mailprotokoll. Löschen anonymisiert Buchungen (Plätze bleiben belegt), löscht deren Änderungsprotokoll und die Mails an die Adresse.
 
+**Unbestätigte Treffer** (Reservierung oder Eintrag auf der Warteliste von der öffentlichen Seite, Adresse nie
+bestätigt) kann ein Dritter angelegt haben: Das Skript kennzeichnet sie (`unbestaetigt: true`), nennt sie in den
+Hinweisen – vor der Herausgabe prüfen, ob die Angaben der anfragenden Person gehören – und anonymisiert sie nur mit
+`--mit-unbestaetigten` (wie in rsvp-app).
+
 ## Setup
 
 ```bash
@@ -554,6 +588,11 @@ npm run test:e2e    # Playwright gegen eine frisch gebaute Instanz auf http://12
 
 **Barrierefreiheit** (Idee Q11): `tests/e2e/a11y.spec.ts` prüft die wichtigsten Seiten für Gäste und Verwaltung mit
 axe (`@axe-core/playwright`) nach WCAG 2.1 A/AA, hell und dunkel; jeder Befund lässt den Test scheitern. `tests/e2e/auskunft.spec.ts` prüft `auskunft.js`.
+
+**Sicherheitsprüfung November 2026:** je Fund ein Regressionstest mit der Kennung im Titel
+(`tests/unit/audit-2026-11.test.ts`, `tests/e2e/audit-2026-11.spec.ts`), dazu `tests/e2e/audit-2026-11-behebung.spec.ts`
+für die Anzeige der Warteliste, Dubletten beim erneuten Senden, einen Link aus rsvp-app nach der Absage, Bestätigen nach
+dem Schließen, Plätze je Anschluss und den leeren Stand an einen früher verknüpften Termin.
 
 Die E2E-Tests löschen und erzeugen bei jedem Lauf ihre eigene Datenbank `prisma/test.db` und ihr Upload-Verzeichnis
 `data/test-uploads` (nie die Entwicklungs- oder Produktivdaten), bauen mit `next build` und starten `next start` – sie prüfen also das, was auch in Produktion

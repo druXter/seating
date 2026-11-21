@@ -64,7 +64,9 @@ test('aus, Entwurf, ungültiger Link oder öffentliche Seite: keine Namen', asyn
     const rsvpId = rid('rs')
     await party(event.id, 'Familie', [{ name: 'Geheime Person', unitId: seats[0].id }], `rsvp:${event.rsvpEventId}:${rsvpId}`)
     await page.goto(seatLink(event, rsvpId, 'Gast selbst'))
-    await expect(page.getByText('die Sitzordnung legen die Veranstalter*innen fest'), JSON.stringify(options)).toBeVisible()
+    // Ausgeschaltet: der Hinweis zur Sitzordnung; im Entwurf gar nichts vom Event (Audit S-10).
+    const notice = options.status === 'DRAFT' ? 'Die Platzwahl ist noch nicht geöffnet.' : 'die Sitzordnung legen die Veranstalter*innen fest'
+    await expect(page.getByText(notice), JSON.stringify(options)).toBeVisible()
     expect(await page.content()).not.toContain('Geheime Person')
   }
 

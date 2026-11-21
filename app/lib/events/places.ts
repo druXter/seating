@@ -44,18 +44,30 @@ export type SeatContext = {
  * Zustand aller Plätze eines Events. ownBookingId: deren Plätze gelten als frei (Ändern). admin:
  * nicht buchbare, aber freie Plätze sind wählbar (Veranstalter*innen dürfen sie vergeben).
  */
-export async function seatContext(event: { id: string; layout: unknown }, now: Date, options: { ownBookingId?: string; admin?: boolean } = {}): Promise<SeatContext> {
+export type SeatContextOptions = {
+  ownBookingId?: string
+  admin?: boolean
+  /** Plätze, die der Warteliste zustehen (waitlist.ts, waitlistClaims) - für Buchende belegt (Audit S-01). */
+  claimed?: ReadonlySet<string>
+  /** Innerhalb einer Transaktion deren Client. */
+  db?: Tx | typeof prisma
+}
+
+export async function seatContext(event: { id: string; layout: unknown }, now: Date, options: SeatContextOptions = {}): Promise<SeatContext> {
   const parsed = parseLayout(event.layout)
+  const db = options.db ?? prisma
   const [{ states: unitStates }, units, own] = await Promise.all([
-    loadUnitStates(event.id, now),
-    prisma.unit.findMany({ where: { eventId: event.id, kind: 'SEAT' }, select: { id: true, key: true, label: true, kind: true, capacity: true, tableKey: true, bookable: true } }),
-    options.ownBookingId ? prisma.allocation.findMany({ where: { bookingId: options.ownBookingId }, select: { unit: { select: { key: true } } } }) : Promise.resolve([])
+    loadUnitStates(event.id, now, db),
+    db.unit.findMany({ where: { eventId: event.id, kind: 'SEAT' }, select: { id: true, key: true, label: true, kind: true, capacity: true, tableKey: true, bookable: true } }),
+    options.ownBookingId ? db.allocation.findMany({ where: { bookingId: options.ownBookingId }, select: { unit: { select: { key: true } } } }) : Promise.resolve([])
   ])
   const ownKeys = new Set(own.map(a => a.unit.key))
   const states = new Map<string, SeatState>()
   for (const unit of units) {
     const state = unitStates.get(unit.key) ?? 'free'
-    if (ownKeys.has(unit.key) || state === 'free') states.set(unit.key, 'free')
+    if (ownKeys.has(unit.key)) states.set(unit.key, 'free')
+    else if (state === 'free' && options.claimed?.has(unit.key)) states.set(unit.key, 'taken')
+    else if (state === 'free') states.set(unit.key, 'free')
     else if (state === 'unavailable') states.set(unit.key, options.admin ? 'free' : 'unavailable')
     else states.set(unit.key, 'taken')
   }
@@ -71,7 +83,7 @@ export type SeatCheck = { ok: true; places: Place[]; label: string } | { ok: fal
 
 /** Prüft eine Platzauswahl (Modus SEAT). maxSeats null: keine Obergrenze (Veranstalter*innen). */
 export async function checkSeats(
-  event: { id: string; layout: unknown }, keys: readonly string[], options: { ownBookingId?: string; admin?: boolean; maxSeats: number | null }, now: Date
+  event: { id: string; layout: unknown }, keys: readonly string[], options: SeatContextOptions & { maxSeats: number | null }, now: Date
 ): Promise<SeatCheck> {
   const context = await seatContext(event, now, options)
   const errors = validateSeatSelection(keys, context.states, context.labels, context.groups, { maxSeats: options.maxSeats, forbidSingleGaps: gapRuleFor(event) })
@@ -88,6 +100,10 @@ export async function checkSeats(
  * gemischte Belegung ein Ziel sperrt.
  */
 export async function setAllocations(tx: Tx, eventId: string, bookingId: string, targets: readonly Pick<Place, 'id' | 'key' | 'kind' | 'tableKey'>[], now: Date): Promise<boolean> {
+  // Netz unter S-06: Eine beendete Buchung bekommt nie (wieder) Plätze - auch wenn ein Aufruf mit einem veralteten
+  // Stand kommt. Die Aufrufenden setzen den Status vorher in derselben Transaktion.
+  const owner = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true } })
+  if (!owner || owner.status === 'CANCELLED' || owner.status === 'EXPIRED') return false
   await releaseStaleHolds(tx, eventId, targets.map(t => t.id), now)
   // Gemischte Belegung: Ein Ziel-Tisch ist gesperrt, wenn einer seiner Plätze belegt ist; ein Ziel-Platz,
   // wenn sein Tisch als Ganzes belegt ist - andere Plätze am selben Tisch sperren ihn nicht.
@@ -111,7 +127,7 @@ export async function setAllocations(tx: Tx, eventId: string, bookingId: string,
 }
 
 /** Daten für die Platzwahl (app/ui/plan/seat-picker.tsx): nur Schlüssel, Beschriftung, Zustand. */
-export async function seatPickerData(event: { id: string; layout: unknown }, now: Date, options: { ownBookingId?: string; admin?: boolean } = {}) {
+export async function seatPickerData(event: { id: string; layout: unknown }, now: Date, options: SeatContextOptions = {}) {
   const context = await seatContext(event, now, options)
   const order = new Map(context.groups.flatMap(g => g.segments.flat()).map((key, index) => [key, index]))
   const seats = [...context.units.values()]

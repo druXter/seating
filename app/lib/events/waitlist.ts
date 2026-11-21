@@ -1,18 +1,18 @@
 // app/lib/events/waitlist.ts
-import type { Event } from '@prisma/client'
+import type { Booking, Event } from '@prisma/client'
 import { after } from 'next/server'
 import { prisma } from '../prisma'
 import { newVerifyCode, newVerifyToken } from '../booking-tokens'
-import { bookingAvailable, sendAlreadyBookedMail, sendConfirmedMail, sendWaitlistVerifyMail } from '../booking-mail'
-import { bookingWindow, type WaitlistInput } from './booking-rules'
-import { decoyId, PlacesTaken, type ChangeResult, type ManagedBooking } from './booking'
+import { sendAlreadyBookedMail, sendConfirmedMail, sendWaitlistVerifyMail } from '../booking-mail'
+import type { WaitlistInput } from './booking-rules'
+import { PlacesTaken, type ChangeResult, type ManagedBooking } from './booking'
 import { describePlaces, seatContext, setAllocations } from './places'
 import { largestTogether, suggestSeats } from './seat-rules'
-import { audit, emailBlockingWhere, isUniqueViolation, lockEvent, releaseStaleHolds, tableSeatsTaken } from './booking-tx'
-import { loadUnitStates } from './store'
+import { audit, emailBlockingWhere, isUniqueViolation, lockEvent, releaseStaleHolds, replaceUnconfirmed, tableSeatsTaken } from './booking-tx'
+import { planWaitlist, tablesOf, waitlistClaims } from './waitlist-plan'
 import { processMailQueue } from './mail-queue'
 import { reportPlacements } from '../rsvp/notify'
-import { WAITLIST_VERIFY_HOURS, offerDeadline, planOffers, waitlistChoice, type WaitlistChoice } from './waitlist-rules'
+import { WAITLIST_VERIFY_HOURS, offerDeadline, waitlistChoice, type WaitlistChoice } from './waitlist-rules'
 
 /**
  * Warteliste mit Nachrück-Angebot (docs/KONZEPT.md Abschnitt 5):
@@ -24,20 +24,12 @@ import { WAITLIST_VERIFY_HOURS, offerDeadline, planOffers, waitlistChoice, type 
  * 3. Annehmen -> CONFIRMED; ablehnen -> Eintrag endet, der Tisch geht weiter; nicht reagiert ->
  *    EXPIRED (Hintergrund-Durchlauf, sweep.ts) und der Tisch geht weiter.
  *
+ * Was einem Eintrag zusteht, gilt schon vor dem Angebot als vergeben (waitlist-plan.ts, Audit S-01).
+ *
  * Angebote stößt jedes Ereignis an, das einen Tisch frei machen kann (Storno, Tischwechsel, Löschen,
  * Planänderung, Einstellungen, bestätigter Eintrag) - per after() aus den Server Actions - und der
  * Hintergrund-Durchlauf, der auch abgelaufene Reservierungen und Angebote bemerkt.
  */
-
-type FreeTable = { id: string; key: string; label: string; capacity: number; bookable: boolean; free: boolean }
-
-async function tablesOf(eventId: string, now: Date): Promise<FreeTable[]> {
-  const [{ states }, units] = await Promise.all([
-    loadUnitStates(eventId, now),
-    prisma.unit.findMany({ where: { eventId, kind: 'TABLE' }, select: { id: true, key: true, label: true, capacity: true, bookable: true } })
-  ])
-  return units.map(unit => ({ ...unit, free: states.get(unit.key) === 'free' }))
-}
 
 export type JoinResult =
   | { kind: 'joined'; bookingId: string; email: string; expiresAt: Date }
@@ -48,53 +40,61 @@ export type JoinResult =
 
 /**
  * Auf die Warteliste setzen (WAITLISTED, unbestätigt, ohne Allocation) und Bestätigungsmail schicken.
- * oneBookingPerEmail zählt Einträge mit; wie beim Buchen antwortet die Seite dann wie bei Erfolg
- * (Schein-id), und die Adresse bekommt einen Hinweis.
+ *
+ * oneBookingPerEmail: Nur was die Adresse selbst bestätigt hat, sperrt sie (Audit S-05) - ein unbestätigter Eintrag
+ * oder eine unbestätigte Reservierung derselben Adresse wird ersetzt. Hat die Adresse schon gebucht, entsteht ein
+ * Eintrag, der sich nicht bestätigen lässt (Dublette, Audit S-03): Code-Eingabe und „erneut senden“ verhalten sich
+ * damit wie bei jedem Eintrag, und die Adresse bekommt statt der Bestätigungsmail einen Hinweis.
  */
 export async function joinWaitlist(event: Event, input: WaitlistInput, now = new Date()): Promise<JoinResult> {
+  // Was einem wartenden Eintrag zusteht, ist für Neue nicht frei (S-01).
+  const claims = await waitlistClaims(event, now)
   const choice = event.mode === 'SEAT'
-    ? await seatWaitlistChoice(event, input.partySize, now)
-    : waitlistChoice(await tablesOf(event.id, now), input.partySize, event.minFillRatio, event.waitlistEnabled)
+    ? await seatWaitlistChoice(event, input.partySize, claims, now)
+    : waitlistChoice((await tablesOf(event.id, now)).map(t => ({ ...t, free: t.free && !claims.has(t.key) })), input.partySize, event.minFillRatio, event.waitlistEnabled)
   if (choice !== 'waitlist') return { kind: choice }
 
   const expiresAt = new Date(now.getTime() + WAITLIST_VERIFY_HOURS * 60 * 60 * 1000)
   const verify = newVerifyToken()
-  const outcome = await prisma.$transaction(async tx => {
+  const { booking: created, existing } = await prisma.$transaction(async tx => {
     await lockEvent(tx, event.id)
+    let existing: Booking | null = null
     if (event.oneBookingPerEmail) {
-      const existing = await tx.booking.findFirst({ where: { eventId: event.id, email: input.email, ...emailBlockingWhere(now) } })
-      if (existing) return { kind: 'duplicate' as const, existing }
+      existing = await tx.booking.findFirst({ where: { eventId: event.id, email: input.email, ...emailBlockingWhere(now) } })
+      await replaceUnconfirmed(tx, event.id, input.email, now)
     }
     const booking = await tx.booking.create({
       data: {
         eventId: event.id, status: 'WAITLISTED', source: 'PUBLIC', name: input.name, email: input.email, phone: input.phone,
-        note: input.note, partySize: input.partySize, expiresAt, verifyTokenHash: verify.hash
+        note: input.note, partySize: input.partySize, expiresAt, verifyTokenHash: existing ? null : verify.hash, duplicate: existing !== null
       }
     })
-    await audit(tx, { eventId: event.id, bookingId: booking.id, actor: 'customer', action: 'waitlist-joined', diff: { partySize: input.partySize } })
-    return { kind: 'created' as const, booking }
+    await audit(tx, { eventId: event.id, bookingId: booking.id, actor: 'customer', action: 'waitlist-joined', diff: { partySize: input.partySize, ...(existing ? { duplicate: true } : {}) } })
+    return { booking, existing }
   })
 
-  if (outcome.kind === 'duplicate') {
-    await sendAlreadyBookedMail(event, outcome.existing)
-    return { kind: 'joined', bookingId: decoyId(), email: input.email, expiresAt }
+  let sent: boolean
+  if (existing) {
+    sent = await sendAlreadyBookedMail(event, existing)
+  } else {
+    const code = newVerifyCode(created.id)
+    const booking = await prisma.booking.update({ where: { id: created.id }, data: { verifyCodeHmac: code.hmac } })
+    sent = await sendWaitlistVerifyMail(event, booking, verify.token, code.code, expiresAt)
   }
-  const code = newVerifyCode(outcome.booking.id)
-  const booking = await prisma.booking.update({ where: { id: outcome.booking.id }, data: { verifyCodeHmac: code.hmac } })
-  if (!(await sendWaitlistVerifyMail(event, booking, verify.token, code.code, expiresAt))) {
-    await prisma.booking.update({ where: { id: booking.id }, data: { status: 'EXPIRED', verifyTokenHash: null, verifyCodeHmac: null } })
-    await audit(prisma, { eventId: event.id, bookingId: booking.id, actor: 'system', action: 'mail-failed' })
+  if (!sent) {
+    await prisma.booking.update({ where: { id: created.id }, data: { status: 'EXPIRED', verifyTokenHash: null, verifyCodeHmac: null } })
+    await audit(prisma, { eventId: event.id, bookingId: created.id, actor: 'system', action: 'mail-failed' })
     return { kind: 'mail-failed' }
   }
-  return { kind: 'joined', bookingId: booking.id, email: input.email, expiresAt }
+  return { kind: 'joined', bookingId: created.id, email: input.email, expiresAt }
 }
 
 /**
  * Modus SEAT: "free", wenn gerade N Plätze nebeneinander frei sind; "too-large", wenn mehr als
  * maxSeatsPerBooking oder nirgends so viele Plätze nebeneinander liegen.
  */
-async function seatWaitlistChoice(event: Event, partySize: number, now: Date): Promise<WaitlistChoice> {
-  const context = await seatContext(event, now)
+async function seatWaitlistChoice(event: Event, partySize: number, claims: ReadonlySet<string>, now: Date): Promise<WaitlistChoice> {
+  const context = await seatContext(event, now, { claimed: claims })
   const free = new Set([...context.states].filter(([, state]) => state === 'free').map(([key]) => key))
   const bookable = new Set([...context.states].filter(([, state]) => state !== 'unavailable').map(([key]) => key))
   if (suggestSeats(context.groups, free, partySize)) return 'free'
@@ -103,79 +103,44 @@ async function seatWaitlistChoice(event: Event, partySize: number, now: Date): P
 }
 
 /**
- * Modus SEAT: Angebote nur für N Plätze nebeneinander (Konzept Abschnitt 5) - der am längsten wartende
- * Eintrag zuerst, jeweils der erste Treffer (seat-rules.ts, suggestSeats). Wer nicht zusammensitzen
- * kann, wartet weiter; Veranstalter*innen können verstreute Plätze direkt zuweisen.
- */
-async function offerSeats(event: Event, entries: { id: string; partySize: number; waitlistedAt: Date }[], now: Date): Promise<number> {
-  const context = await seatContext(event, now)
-  const free = new Set([...context.states].filter(([, state]) => state === 'free').map(([key]) => key))
-  const expiresAt = offerDeadline(now, event)
-  let made = 0
-  for (const entry of [...entries].sort((a, b) => a.waitlistedAt.getTime() - b.waitlistedAt.getTime())) {
-    const keys = suggestSeats(context.groups, free, entry.partySize)
-    if (!keys) continue
-    const places = keys.map(key => context.units.get(key)!)
-    try {
-      const done = await prisma.$transaction(async tx => {
-        await lockEvent(tx, event.id)
-        const updated = await tx.booking.updateMany({
-          where: { id: entry.id, status: 'WAITLISTED', emailVerifiedAt: { not: null } },
-          data: { status: 'OFFERED', expiresAt }
-        })
-        if (updated.count === 0) return false
-        if (!(await setAllocations(tx, event.id, entry.id, places, now))) throw new PlacesTaken()
-        const booking = await tx.booking.findUniqueOrThrow({ where: { id: entry.id }, select: { email: true } })
-        await audit(tx, { eventId: event.id, bookingId: entry.id, actor: 'system', action: 'offered', diff: { seats: describePlaces(places) } })
-        if (booking.email) await tx.mailLog.create({ data: { eventId: event.id, bookingId: entry.id, type: 'offer', recipient: booking.email, status: 'queued' } })
-        return true
-      })
-      if (done) {
-        made++
-        for (const key of keys) free.delete(key)
-      }
-    } catch (error) {
-      // Gleichzeitig vergeben: dieses Angebot entfällt, der nächste Anstoß holt es nach.
-      if (!isUniqueViolation(error) && !(error instanceof PlacesTaken)) throw error
-    }
-  }
-  return made
-}
-
-/**
- * Freie Tische an wartende Einträge anbieten (Zuteilung: waitlist-rules.ts, planOffers). Jedes Angebot
- * in einer eigenen Transaktion; ist der Tisch inzwischen weg oder der Eintrag nicht mehr auf der
- * Liste, wird es übersprungen - der nächste Anstoß holt es nach. Angebote gibt es nur, solange das
- * Event buchbar ist. Gibt die Zahl der Angebote zurück.
+ * Freie Tische bzw. Plätze an wartende Einträge anbieten - genau die Angebote aus planWaitlist (waitlist-plan.ts,
+ * Zuteilung: waitlist-rules.ts bzw. im Modus SEAT N Plätze nebeneinander). Jedes Angebot in einer eigenen
+ * Transaktion; ist das Ziel inzwischen weg oder der Eintrag nicht mehr auf der Liste, wird es übersprungen - der
+ * nächste Anstoß holt es nach. Angebote gibt es nur, solange das Event buchbar ist. Gibt die Zahl der Angebote zurück.
  */
 export async function offerWaitlist(eventId: string, now = new Date()): Promise<number> {
   const event = await prisma.event.findUnique({ where: { id: eventId } })
-  if (!event?.waitlistEnabled || !bookingWindow(event, now).open || !bookingAvailable()) return 0
-  const entries = await prisma.booking.findMany({
-    where: { eventId, status: 'WAITLISTED', emailVerifiedAt: { not: null }, waitlistedAt: { not: null } },
-    select: { id: true, partySize: true, waitlistedAt: true }
-  })
-  if (entries.length === 0) return 0
-  if (event.mode === 'SEAT') return offerSeats(event, entries.map(e => ({ ...e, waitlistedAt: e.waitlistedAt! })), now)
-  const free = (await tablesOf(eventId, now)).filter(table => table.bookable && table.free)
-  const offers = planOffers(free, entries.map(e => ({ ...e, waitlistedAt: e.waitlistedAt! })), event.minFillRatio)
-
-  let made = 0
+  const plan = event ? await planWaitlist(event, now) : null
+  if (!event || !plan) return 0
   const expiresAt = offerDeadline(now, event)
+
+  const offers = plan.mode === 'TABLE'
+    ? plan.offers.map(o => ({ bookingId: o.bookingId, table: o.table, places: null }))
+    : plan.offers.map(o => ({ bookingId: o.bookingId, table: null, places: o.places }))
+  let made = 0
   for (const offer of offers) {
     try {
       const done = await prisma.$transaction(async tx => {
         await lockEvent(tx, eventId)
-        await releaseStaleHolds(tx, eventId, [offer.table.id], now)
-        if (await tableSeatsTaken(tx, eventId, offer.table.key, now)) return false
+        if (offer.table) {
+          await releaseStaleHolds(tx, eventId, [offer.table.id], now)
+          if (await tableSeatsTaken(tx, eventId, offer.table.key, now)) return false
+        }
         const updated = await tx.booking.updateMany({
           where: { id: offer.bookingId, status: 'WAITLISTED', emailVerifiedAt: { not: null } },
           data: { status: 'OFFERED', expiresAt }
         })
         if (updated.count === 0) return false
-        await tx.allocation.create({ data: { eventId, unitId: offer.table.id, bookingId: offer.bookingId } })
+        if (offer.table) {
+          await tx.allocation.create({ data: { eventId, unitId: offer.table.id, bookingId: offer.bookingId } })
+        } else if (!(await setAllocations(tx, eventId, offer.bookingId, offer.places, now))) {
+          throw new PlacesTaken()
+        }
         const booking = await tx.booking.findUniqueOrThrow({ where: { id: offer.bookingId }, select: { email: true } })
-        await audit(tx, { eventId, bookingId: offer.bookingId, actor: 'system', action: 'offered', diff: { table: offer.table.key } })
+        await audit(tx, {
+          eventId, bookingId: offer.bookingId, actor: 'system', action: 'offered',
+          diff: offer.table ? { table: offer.table.key } : { seats: describePlaces(offer.places) }
+        })
         if (booking.email) {
           await tx.mailLog.create({ data: { eventId, bookingId: offer.bookingId, type: 'offer', recipient: booking.email, status: 'queued' } })
         }
@@ -183,8 +148,8 @@ export async function offerWaitlist(eventId: string, now = new Date()): Promise<
       })
       if (done) made++
     } catch (error) {
-      // Gleichzeitig vergeben (Unique-Index): Dieses Angebot entfällt, alles andere bleibt.
-      if (!isUniqueViolation(error)) throw error
+      // Gleichzeitig vergeben (Unique-Index, gemischte Belegung): Dieses Angebot entfällt, alles andere bleibt.
+      if (!isUniqueViolation(error) && !(error instanceof PlacesTaken)) throw error
     }
   }
   return made
@@ -207,6 +172,9 @@ export async function offerAllWaitlists(now = new Date()): Promise<number> {
 /** Angebot annehmen: OFFERED (Frist noch nicht vorbei) -> CONFIRMED, Bestätigungsmail mit .ics. */
 export async function acceptOffer(managed: ManagedBooking, now = new Date()): Promise<ChangeResult> {
   if (managed.status !== 'OFFERED') return { ok: false, errors: ['Dieses Angebot ist nicht mehr offen.'] }
+  // Nach „Buchung schließen“ (oder zurück in den Entwurf) wird aus einem Angebot keine Buchung mehr (Audit S-08 b):
+  // Die Verwaltung plant ab dann mit dem Stand. Das Angebot verfällt mit seiner Frist.
+  if (managed.event.status !== 'OPEN') return { ok: false, errors: ['Die Buchung ist inzwischen geschlossen – das Angebot lässt sich nicht mehr annehmen. Bei Fragen wende dich an die Veranstalter*innen.'] }
   const updated = await prisma.booking.updateMany({
     where: { id: managed.id, status: 'OFFERED', expiresAt: { gt: now } },
     data: { status: 'CONFIRMED', expiresAt: null }

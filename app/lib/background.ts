@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server'
 import { baseUrl } from './base-url'
 import { ALLOWED_IMAGE_MIMES, MAX_BACKGROUND_BYTES, detectImageType } from './image-type'
+import { stripImageMetadata } from './image-metadata'
 import { readUpload, saveUpload } from './uploads'
 
 /**
@@ -34,7 +35,7 @@ export function backTo(path: string, outcome: UploadOutcome | 'removed'): NextRe
 
 /**
  * Liest die Datei aus dem Formular, prüft Größe (VOR dem Einlesen) und Dateiart (am Inhalt, nie an
- * Namen oder Client-Angabe) und legt sie ab. Gibt den Dateinamen oder den Grund der Ablehnung zurück;
+ * Namen oder Client-Angabe), entfernt Metadaten (image-metadata.ts) und legt sie ab. Gibt den Dateinamen oder den Grund der Ablehnung zurück;
  * null bedeutet: keine Längenangabe (411).
  */
 export async function receiveImage(request: Request): Promise<{ file: string; mime: string } | UploadOutcome | null> {
@@ -54,7 +55,11 @@ export async function receiveImage(request: Request): Promise<{ file: string; mi
   const bytes = new Uint8Array(await file.arrayBuffer())
   const type = detectImageType(bytes)
   if (!type) return 'type'
-  return { file: await saveUpload(bytes, type.extension), mime: type.mime }
+  // Ohne EXIF, XMP, Kommentare: Ort und Gerät eines Fotos wären sonst bei einem sichtbaren Event öffentlich
+  // (Beobachtung im Audit 2026-11). Lässt sich die Datei nicht zerlegen, wird sie nicht gespeichert.
+  const clean = stripImageMetadata(bytes, type.extension)
+  if (!clean) return 'invalid'
+  return { file: await saveUpload(clean, type.extension), mime: type.mime }
 }
 
 /** Liefert ein gespeichertes Bild aus - oder 404, wenn Datei oder Typ fehlen. */

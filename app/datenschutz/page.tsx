@@ -110,7 +110,8 @@ export default function DatenschutzPage() {
           </p>
           <p className="mt-2">
             Raumpläne sollen keine personenbezogenen Daten enthalten; bitte lade keine Bilder hoch, auf denen Personen oder
-            Namen zu sehen sind. Ein Plan bleibt gespeichert, bis er gelöscht wird; mit dem Löschen verschwindet auch das
+            Namen zu sehen sind. Beim Hochladen entfernen wir die in der Bilddatei mitgespeicherten Angaben (EXIF, XMP,
+            IPTC – etwa Aufnahmeort, Gerät und Zeitpunkt eines Fotos); das Bild selbst bleibt unverändert. Ein Plan bleibt gespeichert, bis er gelöscht wird; mit dem Löschen verschwindet auch das
             Bild. Wird ein Konto gelöscht, gehen seine Raumpläne an eine*n Administrator*in über.
           </p>
           <p className="mt-2">
@@ -140,6 +141,14 @@ export default function DatenschutzPage() {
             Bis dahin ist der Tisch kurz für dich reserviert (voreingestellt 30 Minuten); ohne Bestätigung verfällt die
             Reservierung. Solange sie unbestätigt ist, speichern wir außerdem einen Hash deiner IP-Adresse, um die Zahl
             gleichzeitiger Reservierungen zu begrenzen – er wird mit der Bestätigung oder dem Verfall gelöscht.
+          </p>
+          <p className="mt-2">
+            Weil jede*r eine beliebige Adresse eintippen kann, schicken wir an eine noch unbestätigte Adresse keine frei
+            gewählten Angaben (auch nicht den Namen), und eine unbestätigte Reservierung unter deiner Adresse hindert dich
+            nicht am Buchen: Buchst du selbst, verfällt sie. Hat deine Adresse für die Veranstaltung schon eine Buchung,
+            wird keine zweite daraus; die neue Anfrage hält den gewählten Tisch nur bis zu ihrer Frist, und du bekommst
+            per Mail einen Hinweis mit dem Link zu deiner bestehenden Buchung. Korrigieren die Veranstalter*innen eine
+            vertippte Adresse, speichern wir die alte nicht im Änderungsprotokoll.
           </p>
           <p className="mt-2">
             Deine Angaben sehen nur die Veranstalter*innen dieser Veranstaltung (die Konten, die sie verwalten). Auf der
@@ -212,7 +221,9 @@ export default function DatenschutzPage() {
             <strong> Namen deiner Begleitungen</strong> sowie eine Kennung deiner Zusage. Damit legen wir deine Buchung an
             (ohne weitere Bestätigung per Mail) und schicken dir, wenn wir eine Adresse haben, die Bestätigung mit
             Kalendereintrag. Ändert sich deine Zusage oder sagst du ab, teilt rsvp-app uns das mit; eine Absage storniert
-            deine Buchung.
+            deine Buchung. Damit ein älterer Link danach nicht mehr bucht, merken wir uns zu jeder Zusage den zuletzt
+            gemeldeten Stand – nur die Kennung der Zusage, ob sie gilt, die Personenzahl und den Zeitpunkt, ohne Namen oder
+            Adresse. Er wird mit der Veranstaltung gelöscht (Punkt 10).
           </p>
           <p className="mt-2">
             Bei einer Sitzordnung (Punkt 5b) können die Veranstalter*innen die Gästeliste aus rsvp-app übernehmen – dann

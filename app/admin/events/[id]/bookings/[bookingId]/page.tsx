@@ -100,6 +100,13 @@ export default async function BookingPage({ params, searchParams }: {
           <h2 className="flex flex-wrap items-center gap-2 text-xl font-semibold">{booking.name} <BookingStatusBadge status={status} /></h2>
         </div>
 
+        {booking.duplicate && status === 'PENDING' && (
+          <Notice tone="info">
+            Dublette: Diese Adresse hat schon gebucht. Die Reservierung hält {event.mode === 'SEAT' ? 'die Plätze' : 'den Tisch'} bis zu ihrer Frist,
+            damit die öffentliche Seite nicht verrät, wer schon gebucht hat – bestätigen lässt sie sich nicht. Die Adresse hat
+            einen Hinweis auf ihre bestehende Buchung bekommen.
+          </Notice>
+        )}
         {search.done && DONE[search.done] && <Notice tone={search.done === 'unchanged' ? 'info' : 'success'}>{DONE[search.done]}</Notice>}
         {search.mail === 'failed' && <Notice tone="warning">Die Mail konnte nicht verschickt werden – Einzelheiten unten unter „Mails“.</Notice>}
 
