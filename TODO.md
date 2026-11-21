@@ -5,8 +5,8 @@
 Bericht: [docs/AUDIT-2026-11.md](docs/AUDIT-2026-11.md). Jeder Punkt hat einen Test mit der Kennung im Titel
 (`tests/unit/audit-2026-11.test.ts`, `tests/e2e/audit-2026-11.spec.ts`), der bis zur Behebung rot ist. Reihenfolge wie
 im Bericht empfohlen. **Bericht und Tests erst committen, wenn die Funde behoben und eingespielt sind** (das Repo ist
-öffentlich). Stand 2026-11-21: alle Funde und Beobachtungen behoben (Abschnitt „Behebung“ im Bericht), offen sind nur
-die Vorschläge an rsvp-app.
+öffentlich). Stand 2026-11-21: alle Funde und Beobachtungen behoben (Abschnitt „Behebung“ im Bericht), auch die Teile in
+rsvp-app.
 
 ### Plätze: blockieren und vordrängeln
 
@@ -30,9 +30,9 @@ die Vorschläge an rsvp-app.
 
 - [x] **S-04** (mittel) Stand je Zusage festhalten (auch ohne Buchung), Link älter als der Stand oder zu einer Absage
       ablehnen; `seat-link` höchstens 15 Minuten annehmen
-- [ ] **S-04** **[rsvp-app]** Vorschlag: Endpunkt „Zusage gültig?“, den Seating vor dem Buchen fragt
+- [x] **S-04** **[rsvp-app]** Endpunkt „Zusage gültig?“, den Seating vor dem Buchen fragt (2026-11-21)
 - [x] **S-10** (niedrig) `/rsvp/<id>`: Entwurf und Archiv zeigen weder Titel noch Plan
-- [ ] **S-09 b** **[rsvp-app]** Vorschlag: `guestOf` meldet nur bewiesene Adressen
+- [x] **S-09 b** **[rsvp-app]** `guestOf` meldet nur bewiesene Adressen (2026-11-21)
 
 ### Status des Events
 

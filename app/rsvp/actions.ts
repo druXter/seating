@@ -44,6 +44,8 @@ export async function bookViaRsvpAction(_previous: RsvpBookState, formData: Form
   switch (result.kind) {
     case 'outdated':
       return { errors: [OUTDATED] }
+    case 'unreachable':
+      return { errors: ['rsvp-app ist gerade nicht erreichbar, deshalb lässt sich deine Zusage nicht prüfen. Bitte versuch es in einem Moment noch einmal.'] }
     case 'taken':
       return { errors: [event.mode === 'SEAT' ? 'Mindestens einer der Plätze wurde gerade vergeben. Bitte wähle neu – lade dazu die Seite neu.' : 'Dieser Tisch wurde gerade vergeben. Bitte wähle einen anderen – lade dazu die Seite neu.'] }
     case 'unfit':

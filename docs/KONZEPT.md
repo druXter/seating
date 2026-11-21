@@ -683,7 +683,9 @@ Test-Setup im Repo; Seating ist das erste mit automatisierten Tests.
     * **Link aus rsvp-app (S-04, S-10):** Seating hält je Zusage den letzten gemeldeten Stand fest (`RsvpGuestState`,
       ohne Namen); ein Link, der älter ist, bucht nicht. Ein Link, der nach einer Absage entstand, gilt (rsvp-app stellt
       ihn nur für gültige Zusagen aus). Höchstens 15 Minuten Gültigkeit. Entwurf und Archiv zeigen über den Link nichts
-      vom Event. Die Rückfrage „gilt diese Zusage noch?“ vor dem Buchen bräuchte einen Endpunkt in rsvp-app – Vorschlag.
+      vom Event. Vor jeder Buchung fragt Seating rsvp-app, ob die Zusage noch zählt und für wie viele
+      (`guest-status-request`/`guest-status`); ohne Antwort wird nicht gebucht – lieber „gleich noch einmal“ als ein
+      Platz ohne Zusage. rsvp-app schickt eine Adresse nur, wenn sie bewiesen ist (S-09 b).
     * **Modus SEAT:** höchstens doppelt so viele unbestätigte Plätze je Anschluss, wie eine Buchung haben darf
       (zusätzlich zu drei Reservierungen) – genug für einen zweiten Versuch nach einem Tippfehler.
     * **Hintergrundbilder** ohne EXIF/XMP/IPTC (ohne Neukodierung; die Ausrichtung aus EXIF geht mit verloren).

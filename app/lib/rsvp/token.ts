@@ -11,7 +11,8 @@ import { cleanName, MAX_PARTY } from '../events/assign-rules'
  *   base64url(JSON-Payload) "." base64url(HMAC-SHA256(payloadPart, RSVP_SEATING_SECRET))
  *
  * Anders als dort trägt JEDE Nachricht:
- * - typ: die Art (seat-link, rsvp-change, guest-list-request, guest-list, placements). Beide Richtungen
+ * - typ: die Art (seat-link, rsvp-change, guest-list-request, guest-list, placements, guest-status-request,
+ *   guest-status). Beide Richtungen
  *   teilen sich ein Secret - ohne typ ließe sich eine Nachricht als eine andere ausgeben.
  * - aud: der Origin des Empfängers (Seating: BASE_URL, rsvp-app: RSVP_APP_BASE_URL).
  * - iat/exp: Unix-Sekunden. Angenommen wird nur, was noch gilt und höchstens eine Stunde gültig ist.
@@ -97,6 +98,12 @@ const SCHEMAS = {
   }),
   /** Seating -> rsvp-app: bitte die aktuelle Gästeliste. */
   'guest-list-request': z.object({ typ: z.literal('guest-list-request'), ...envelope }),
+  /** Seating -> rsvp-app (vor dem Buchen, Audit S-04): gilt diese Zusage noch? */
+  'guest-status-request': z.object({ typ: z.literal('guest-status-request'), ...envelope, rsvpId: z.string().regex(ID) }),
+  /** rsvp-app -> Seating (Antwort): ob die Zusage zählt und für wie viele Personen mit Platz (0 = zählt nicht). */
+  'guest-status': z.object({
+    typ: z.literal('guest-status'), ...envelope, rsvpId: z.string().regex(ID), attending: z.boolean(), partySize: z.number().int().min(0).max(MAX_PARTY)
+  }),
   /** rsvp-app -> Seating (Antwort): alle Zusagen (bestätigt, nicht auf der Warteliste). */
   'guest-list': z.object({ typ: z.literal('guest-list'), ...envelope, guests: z.array(z.object(guest)).max(5000) }),
   /** Seating -> rsvp-app: vollständiger Stand der Platzierungen (fehlende rsvpIds = kein Platz). */

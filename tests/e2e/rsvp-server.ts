@@ -22,6 +22,23 @@ export function setGuestList(rsvpEventId: string, guests: TestGuest[] | null) {
   else writeFileSync(file, JSON.stringify(guests))
 }
 
+/**
+ * Stand einer Zusage, wie rsvp-app ihn auf die Rückfrage vor dem Buchen meldet (/api/seating/guest-status, Audit
+ * S-04). Tests, die über eine Zusage buchen, melden ihre Gäste hier an (registerGuest, beim Erzeugen des Links);
+ * eine nicht angemeldete Zusage beantwortet das Doppel mit 404 („Verknüpfung unbekannt“) - dann bucht Seating nicht.
+ */
+export function setGuestStatus(rsvpEventId: string, rsvpId: string, status: { attending: boolean; partySize: number } | null) {
+  mkdirSync(RSVP_DIR, { recursive: true })
+  const file = join(RSVP_DIR, `status-${rsvpEventId}-${rsvpId}.json`)
+  if (status === null) rmSync(file, { force: true })
+  else writeFileSync(file, JSON.stringify(status))
+}
+
+/** Zusage mit ihrer Personenzahl (1 + Begleitungen) als gültig anmelden. */
+export function registerGuest(rsvpEventId: string, guest: { rsvpId: string; companions: readonly unknown[] }) {
+  setGuestStatus(rsvpEventId, guest.rsvpId, { attending: true, partySize: 1 + guest.companions.length })
+}
+
 export function placementsOf(rsvpEventId: string): { rsvpId: string; label: string; persons?: { key: string; table: string | null; seat: string | null }[] }[] | null {
   const file = join(RSVP_DIR, `placements-${rsvpEventId}.json`)
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
@@ -53,6 +70,15 @@ export function startRsvpServer(seatingOrigin: string): Promise<Server> {
         if (!existsSync(file)) return response.writeHead(404).end('not linked')
         const guests = JSON.parse(readFileSync(file, 'utf8')) as TestGuest[]
         const answer = createMessage('guest-list', { aud: seatingOrigin, seatingEventId: message.seatingEventId, rsvpEventId: message.rsvpEventId, guests }, TEST_RSVP_SECRET)
+        return response.writeHead(200, { 'Content-Type': 'text/plain' }).end(answer)
+      }
+      if (request.method === 'POST' && request.url === '/api/seating/guest-status') {
+        const message = verifyMessage(body, 'guest-status-request', options)
+        if (!message) return response.writeHead(401).end('invalid')
+        const file = join(RSVP_DIR, `status-${message.rsvpEventId}-${message.rsvpId}.json`)
+        if (!existsSync(file)) return response.writeHead(404).end('not linked')
+        const status = JSON.parse(readFileSync(file, 'utf8')) as { attending: boolean; partySize: number }
+        const answer = createMessage('guest-status', { aud: seatingOrigin, seatingEventId: message.seatingEventId, rsvpEventId: message.rsvpEventId, rsvpId: message.rsvpId, ...status }, TEST_RSVP_SECRET)
         return response.writeHead(200, { 'Content-Type': 'text/plain' }).end(answer)
       }
       if (request.method === 'POST' && request.url === '/api/seating/placements') {

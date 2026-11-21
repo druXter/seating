@@ -223,7 +223,9 @@ export default function DatenschutzPage() {
             Kalendereintrag. Ändert sich deine Zusage oder sagst du ab, teilt rsvp-app uns das mit; eine Absage storniert
             deine Buchung. Damit ein älterer Link danach nicht mehr bucht, merken wir uns zu jeder Zusage den zuletzt
             gemeldeten Stand – nur die Kennung der Zusage, ob sie gilt, die Personenzahl und den Zeitpunkt, ohne Namen oder
-            Adresse. Er wird mit der Veranstaltung gelöscht (Punkt 10).
+            Adresse. Er wird mit der Veranstaltung gelöscht (Punkt 10). Bevor wir über deine Zusage buchen, fragen wir bei
+            rsvp-app nach, ob sie noch gilt und für wie viele Personen – dabei geht nur die Kennung deiner Zusage hin, und es
+            kommt nur diese Auskunft zurück.
           </p>
           <p className="mt-2">
             Bei einer Sitzordnung (Punkt 5b) können die Veranstalter*innen die Gästeliste aus rsvp-app übernehmen – dann

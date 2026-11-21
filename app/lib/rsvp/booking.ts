@@ -7,8 +7,9 @@ import { tableFits } from '../events/occupancy'
 import { checkSeats, describePlaces, placeLabelOf, setAllocations, type Place } from '../events/places'
 import { audit, isUniqueViolation, lockEvent, type Actor, type Tx } from '../events/booking-tx'
 import { PlacesTaken } from '../events/booking'
-import { rsvpSecret, seatingOrigin } from './config'
-import { verifyMessage, type Message } from './token'
+import { readLimitedText } from 'suite-kit/web'
+import { rsvpAppOrigin, rsvpSecret, seatingOrigin } from './config'
+import { createMessage, verifyMessage, type Message } from './token'
 import { externalRefOf, partySizeOf } from './rules'
 
 /**
@@ -40,6 +41,34 @@ export function verifySeatLink(token: string, event: Pick<Event, 'id' | 'rsvpEve
   // dürfen bis zu einer Stunde gelten (token.ts).
   if (message && message.exp - message.iat > SEAT_LINK_MAX_SECONDS) return null
   return message && linkedTo(event, message) ? message : null
+}
+
+export type GuestStatus = { kind: 'ok'; attending: boolean; partySize: number } | { kind: 'unknown' } | { kind: 'unreachable' }
+
+/**
+ * Fragt rsvp-app, ob diese Zusage noch zählt und für wie viele Personen (guest-status-request -> guest-status,
+ * token.ts). 404 heißt: rsvp-app kennt die Verknüpfung nicht (mehr) - „unknown“. Nicht erreichbar, Fehler oder eine
+ * Antwort, die sich nicht prüfen lässt: „unreachable“. 5 Sekunden Zeitlimit.
+ */
+export async function fetchGuestStatus(event: Pick<Event, 'id' | 'rsvpEventId'>, link: SeatLink): Promise<GuestStatus> {
+  const secret = rsvpSecret()
+  const origin = rsvpAppOrigin()
+  if (!secret || !origin || !event.rsvpEventId) return { kind: 'unreachable' }
+  const body = createMessage('guest-status-request', { aud: origin, seatingEventId: event.id, rsvpEventId: event.rsvpEventId, rsvpId: link.rsvpId }, secret, { ttlSeconds: 120 })
+  let response: Response
+  try {
+    response = await fetch(`${origin}/api/seating/guest-status`, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, body, redirect: 'error', signal: AbortSignal.timeout(5000), cache: 'no-store'
+    })
+  } catch {
+    return { kind: 'unreachable' }
+  }
+  if (response.status === 404) return { kind: 'unknown' }
+  if (!response.ok) return { kind: 'unreachable' }
+  const text = await readLimitedText(response, 5_000)
+  const answer = text === null ? null : verifyMessage(text, 'guest-status', { secret, audience: seatingOrigin() })
+  if (!answer || answer.seatingEventId !== event.id || answer.rsvpEventId !== event.rsvpEventId || answer.rsvpId !== link.rsvpId) return { kind: 'unreachable' }
+  return { kind: 'ok', attending: answer.attending, partySize: answer.partySize }
 }
 
 /** Höchste Gültigkeit eines Links zur Platzwahl (so lange, wie rsvp-app ihn ausstellt). */
@@ -77,6 +106,7 @@ export function activeRsvpBooking(eventId: string, rsvpEventId: string, rsvpId: 
 export type RsvpBookResult =
   | { kind: 'booked' | 'existing'; booking: Booking }
   | { kind: 'outdated' }
+  | { kind: 'unreachable' }
   | { kind: 'taken' }
   | { kind: 'unfit'; message: string }
 
@@ -102,6 +132,11 @@ export async function bookViaRsvp(event: Event, link: SeatLink, unitKeys: string
   const existing = await activeRsvpBooking(event.id, link.rsvpEventId, link.rsvpId)
   if (existing) return { kind: 'existing', booking: existing }
   if (await seatLinkOutdated(event.id, link)) return { kind: 'outdated' }
+  // Rückfrage bei rsvp-app (Audit S-04): Der Link ist ein Nachweis mit Verfallsdatum - eine Absage oder geänderte
+  // Begleitung, deren Meldung verloren ging, zeigt erst die Antwort. Ohne Antwort wird nicht gebucht.
+  const status = await fetchGuestStatus(event, link)
+  if (status.kind === 'unreachable') return { kind: 'unreachable' }
+  if (status.kind === 'unknown' || !status.attending || status.partySize !== partySizeOf(link)) return { kind: 'outdated' }
 
   const resolved = await resolve(event, unitKeys, partySize, now)
   if (!resolved.ok) return { kind: 'unfit', message: resolved.message }

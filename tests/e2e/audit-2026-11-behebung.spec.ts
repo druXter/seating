@@ -7,7 +7,7 @@ import {
   BASE_URL, createAccount, createBooking, createEventRecord, login, openSettings, prisma, tablesLayout, uniqueEmail, uniqueIp, verifyLinkOf
 } from './helpers'
 import { waitForMail } from './mail-server'
-import { RSVP_DIR, TEST_RSVP_SECRET, waitForPlacements } from './rsvp-server'
+import { registerGuest, RSVP_DIR, setGuestStatus, TEST_RSVP_SECRET, waitForPlacements } from './rsvp-server'
 
 // Behebung der Sicherheitsprüfung November 2026 (docs/AUDIT-2026-11.md, Abschnitt „Behebung“): was die Tests in
 // audit-2026-11.spec.ts nicht schon zeigen - die Anzeige zu S-01, S-03 beim erneuten Senden, S-04 mit einem Link nach
@@ -88,6 +88,7 @@ test('S-04 Absage und neue Zusage: ein Link von danach bucht, einer von davor ni
   const event = await prisma.event.update({ where: { id: created.id }, data: { mode: 'TABLE', access: 'RSVP', rsvpEventId: `cev${Date.now().toString(36)}`.padEnd(20, '0') } })
   const guest = { rsvpId: `crs${Date.now().toString(36)}`.padEnd(20, '0'), name: 'Bernd', email: null, companions: [] }
   const link = (at: Date) => createMessage('seat-link', { aud: SEATING_ORIGIN, seatingEventId: event.id, rsvpEventId: event.rsvpEventId!, ...guest }, TEST_RSVP_SECRET, { now: at })
+  registerGuest(event.rsvpEventId!, guest)
   const decline = createMessage('rsvp-change', {
     aud: SEATING_ORIGIN, seatingEventId: event.id, rsvpEventId: event.rsvpEventId!, ...guest, attending: false
   }, TEST_RSVP_SECRET, { now: new Date(Date.now() - 60_000) })
@@ -108,6 +109,46 @@ test('S-04 Absage und neue Zusage: ein Link von danach bucht, einer von davor ni
   const long = createMessage('seat-link', { aud: SEATING_ORIGIN, seatingEventId: event.id, rsvpEventId: event.rsvpEventId!, ...guest }, TEST_RSVP_SECRET, { ttlSeconds: 30 * 60 })
   await page.goto(`/rsvp/${event.id}?t=${long}`)
   await expect(page.getByText('Dieser Link ist ungültig oder abgelaufen.')).toBeVisible()
+})
+
+test('S-04 Rückfrage bei rsvp-app: verlorene Absage, geänderte Begleitung und kein Kontakt buchen nicht', async ({ page }) => {
+  const owner = await createAccount('CREATOR')
+  const created = await createEventRecord(owner.id, { status: 'OPEN', layout: tablesLayout([2, 4, 6]) })
+  const event = await prisma.event.update({ where: { id: created.id }, data: { mode: 'TABLE', access: 'RSVP', rsvpEventId: `cq${Date.now().toString(36)}`.padEnd(20, '0') } })
+  let n = 0
+  const guestWith = (companions: string[]) => ({ rsvpId: `cg${Date.now().toString(36)}${n++}`.padEnd(20, '0'), name: 'Gast', email: null, companions })
+  const book = async (guest: ReturnType<typeof guestWith>, table = 3) => {
+    await page.goto(`/rsvp/${event.id}?t=${createMessage('seat-link', { aud: SEATING_ORIGIN, seatingEventId: event.id, rsvpEventId: event.rsvpEventId!, ...guest }, TEST_RSVP_SECRET)}`)
+    await page.locator(`[data-unit-key="t${table}"]`).first().click()
+    await page.getByRole('button', { name: `Tisch ${table} buchen` }).click()
+  }
+  const booked = (guest: { rsvpId: string }) => prisma.booking.count({ where: { eventId: event.id, externalRef: `rsvp:${event.rsvpEventId}:${guest.rsvpId}`, status: 'CONFIRMED' } })
+
+  // Gegenprobe: rsvp-app bestätigt die Zusage mit derselben Personenzahl - gebucht.
+  const anna = guestWith(['Ben'])
+  setGuestStatus(event.rsvpEventId!, anna.rsvpId, { attending: true, partySize: 2 })
+  await book(anna, 2)
+  await expect(page).toHaveURL(/\?confirmed=1$/)
+
+  // Abgesagt, aber die Meldung kam nie an: rsvp-app sagt es auf die Rückfrage.
+  const bernd = guestWith([])
+  setGuestStatus(event.rsvpEventId!, bernd.rsvpId, { attending: false, partySize: 0 })
+  await book(bernd)
+  await expect(page.getByText('Deine Zusage in rsvp-app hat sich geändert')).toBeVisible()
+  expect(await booked(bernd)).toBe(0)
+
+  // Begleitung inzwischen geändert (Link sagt 3, rsvp-app jetzt 1).
+  const cleo = guestWith(['Dora', 'Emil'])
+  setGuestStatus(event.rsvpEventId!, cleo.rsvpId, { attending: true, partySize: 1 })
+  await book(cleo)
+  await expect(page.getByText('Deine Zusage in rsvp-app hat sich geändert')).toBeVisible()
+  expect(await booked(cleo)).toBe(0)
+
+  // rsvp-app kennt die Zusage bzw. Verknüpfung nicht (404): nicht gebucht.
+  const dana = guestWith([])
+  await book(dana)
+  await expect(page.getByText('Deine Zusage in rsvp-app hat sich geändert')).toBeVisible()
+  expect(await booked(dana)).toBe(0)
 })
 
 test('S-08 b: nach dem Schließen lässt sich eine Reservierung nicht mehr per Code bestätigen', async ({ page }) => {

@@ -136,8 +136,9 @@ Unter `/admin/plans` legen Creator und Admins wiederverwendbare Raumpläne an (M
 * **Hintergrundbild:** PNG, JPEG oder WebP bis 5 MB als Unterlage, Lage/Breite/Deckkraft im Editor. Die Dateiart wird am
   Inhalt erkannt (kein SVG). Gespeichert in `UPLOAD_DIR` (Standard `data/uploads`), ausgeliefert nur an Konten mit
   Zugriff auf den Plan, mit `nosniff` und `Content-Security-Policy: sandbox`. Nicht Teil des Exports. **Metadaten
-  (EXIF, XMP, IPTC, Kommentare) werden beim Hochladen entfernt** (`app/lib/image-metadata.ts`, ohne neu zu kodieren) –
-  Ort und Gerät eines Fotos wären bei einem sichtbaren Event sonst öffentlich. Damit fällt auch die Ausrichtung aus EXIF
+  (EXIF, XMP, IPTC, Kommentare) werden beim Hochladen entfernt** (`app/lib/image-metadata.ts`, ohne neu zu kodieren),
+  ebenso alles, was an das Bild angehängt ist (Zusatzbilder, das Video eines „Motion Photo“) – Ort und Gerät eines
+  Fotos wären bei einem sichtbaren Event sonst öffentlich. Damit fällt auch die Ausrichtung aus EXIF
   weg: ein hochkant fotografiertes Bild vorher gerade drehen.
 
 ## Events
@@ -320,6 +321,11 @@ rsvp-app im selben Abschnitt eintragen. Erst mit beiden Einträgen gilt die Verk
   * **Stand je Zusage** (`RsvpGuestState`, ohne Namen und Adresse): Jede Meldung aus rsvp-app hält fest, ob die
     Zusage gilt und für wie viele – auch ohne Buchung. Ein Link, der älter ist als dieser Stand (etwa von vor einer
     Absage oder vor einer geänderten Begleitung), bucht nicht mehr; die Seite bittet um einen frischen Link.
+  * **Rückfrage vor dem Buchen:** Seating fragt rsvp-app (`POST <rsvp-app>/api/seating/guest-status`, signiert), ob die
+    Zusage noch zählt und für wie viele Personen. Abgesagt, andere Personenzahl oder unbekannt: nicht gebucht, die Seite
+    bittet um einen frischen Link. Nicht erreichbar: nicht gebucht, „bitte gleich noch einmal“. So hilft auch eine
+    Absage, deren Meldung verloren ging.
+  * Eine Adresse schickt rsvp-app nur mit, wenn sie dort bestätigt ist; sonst bucht Seating ohne Mail.
   * Entwurf und Archiv zeigen auch mit gültigem Link weder Titel noch Plan („Die Platzwahl ist noch nicht geöffnet“).
   * Wird die Verknüpfung geändert oder gelöst, bekommt der bisherige Termin einen leeren Stand der Plätze.
   * Keine Warteliste – dort wartet man in rsvp-app. Die öffentliche Seite zeigt nur den Plan.
@@ -430,8 +436,8 @@ die App startet im Verwaltungsbereich. Buchende brauchen das nicht, jeder Event-
 2 Hinweise), keiner der Stufe „hoch“, keiner in der Rechteprüfung der Verwaltung. **Alle behoben** (S-02 und S-07 am
 16.11., die übrigen und die Beobachtungen am 21.11.2026; Abschnitt „Behebung“ im Bericht). Die Tests dazu
 (`tests/unit/audit-2026-11.test.ts`, `tests/e2e/audit-2026-11.spec.ts`, `tests/e2e/audit-2026-11-behebung.spec.ts`)
-bleiben als Regressionstests. Zwei Vorschläge an rsvp-app (Rückfrage „Zusage gültig?“ vor dem Buchen, nur bewiesene
-Adressen im Link) stehen in [TODO.md](TODO.md).
+bleiben als Regressionstests. Die zwei Teile in rsvp-app (Rückfrage „Zusage gültig?“ vor dem Buchen, nur bewiesene
+Adressen im Link) sind dort umgesetzt.
 
 Übernommen aus dem Abstimmungstool (Referenzimplementierung der Suite, siehe README von `suite-kit`):
 

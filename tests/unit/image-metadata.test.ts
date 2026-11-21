@@ -33,6 +33,23 @@ describe('stripImageMetadata: JPEG', () => {
     expect(Buffer.from(stripImageMetadata(plain, 'jpg')!).equals(Buffer.from(plain))).toBe(true)
   })
 
+  it('alles nach dem Hauptbild fällt weg: Zusatzbilder (MPF) und das Video eines Motion Photo', () => {
+    const embedded = bytes([0xff, 0xd8], jpegSegment(0xe1, 'Exif\0\0GPS 48.1N'), [0xff, 0xd9])
+    const motion = bytes([0xff, 0xd8], jpegSegment(0xe2, 'MPF\0\0\0verzeichnis'), jpegSegment(0xdb, 'Q'.repeat(65)), scan, [...embedded], 'ftypmp42 Video mit GPS')
+    const clean = stripImageMetadata(motion, 'jpg')!
+    for (const gone of ['MPF', 'GPS', 'ftyp', 'Video']) expect(has(clean, gone), gone).toBe(false)
+    expect(Buffer.from(clean.subarray(clean.length - scan.length)).equals(Buffer.from(scan))).toBe(true)
+  })
+
+  it('progressives JPEG: alle Scans bleiben, ein FF D9 in einer Tabelle beendet nichts', () => {
+    const secondScan = [0xff, 0xc4, 0x00, 0x06, 0x10, 0x00, 0xff, 0xd9, 0xff, 0xda, 0x00, 0x04, 0x01, 0x02, 0x44, 0xff, 0x00, 0x55]
+    const progressive = bytes([0xff, 0xd8], jpegSegment(0xdb, 'Q'.repeat(65)), [0xff, 0xda, 0x00, 0x04, 0x01, 0x02, 0x11, 0x22], secondScan, jpegSegment(0xfe, 'Kommentar'), [0xff, 0xd9])
+    const clean = stripImageMetadata(progressive, 'jpg')!
+    expect(has(clean, 'Kommentar')).toBe(false)
+    expect(Buffer.from(clean).includes(Buffer.from(secondScan))).toBe(true)
+    expect([...clean.subarray(clean.length - 2)]).toEqual([0xff, 0xd9])
+  })
+
   it('kaputte Dateien werden abgelehnt statt mit Metadaten gespeichert', () => {
     expect(stripImageMetadata(bytes([0xff, 0xd8], [0xff, 0xe1, 0x40, 0x00], 'Exif'), 'jpg')).toBeNull()
     expect(stripImageMetadata(bytes([0xff, 0xd8, 0x00, 0x00]), 'jpg')).toBeNull()
@@ -55,8 +72,9 @@ describe('stripImageMetadata: PNG', () => {
     expect(Buffer.from(clean).equals(base)).toBe(true)
   })
 
-  it('ohne Metadaten unverändert', () => {
+  it('ohne Metadaten unverändert, Angehängtes nach IEND fällt weg', () => {
     expect(Buffer.from(stripImageMetadata(base, 'png')!).equals(base)).toBe(true)
+    expect(Buffer.from(stripImageMetadata(bytes([...base], 'GPS-Anhang'), 'png')!).equals(base)).toBe(true)
   })
 })
 

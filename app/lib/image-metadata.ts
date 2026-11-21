@@ -6,9 +6,10 @@
  * Bildbibliothek: Die Dateien werden nicht neu kodiert, nur die Blöcke mit Metadaten fallen weg - die Bilddaten
  * bleiben Byte für Byte, wie sie waren.
  *
- * - JPEG: APP1 (EXIF, XMP), APP12, APP13 (IPTC/Photoshop) und Kommentare (COM). APP0 (JFIF), APP2 (Farbprofil) und
- *   APP14 (Adobe, Farbumrechnung) bleiben.
- * - PNG: eXIf, tEXt, zTXt, iTXt, tIME.
+ * - JPEG: APP1 (EXIF, XMP), APP12, APP13 (IPTC/Photoshop), Kommentare (COM), das MPF-Verzeichnis und alles nach
+ *   dem Ende des Hauptbilds (Zusatzbilder, Video eines „Motion Photo“). APP0 (JFIF), APP2 (Farbprofil) und APP14
+ *   (Adobe, Farbumrechnung) bleiben.
+ * - PNG: eXIf, tEXt, zTXt, iTXt, tIME und alles nach IEND.
  * - WebP: die Blöcke EXIF und „XMP “ samt der Merker im VP8X-Kopf.
  *
  * Folge: Die Ausrichtung aus EXIF geht mit verloren - ein hochkant fotografiertes Bild vorher gerade drehen.
@@ -27,19 +28,29 @@ export function stripImageMetadata(data: Uint8Array, extension: 'png' | 'jpg' | 
 
 const JPEG_DROP = new Set([0xe1, 0xec, 0xed, 0xfe])
 
+/** APP2 mit „MPF“: Verzeichnis eingebetteter Zusatzbilder - die fallen weg, also auch das Verzeichnis. */
+function isMpf(data: Uint8Array, payload: number): boolean {
+  return data[payload] === 0x4d && data[payload + 1] === 0x50 && data[payload + 2] === 0x46 && data[payload + 3] === 0x00
+}
+
+/**
+ * Segment für Segment bis zum Ende des Hauptbilds (EOI). Was danach kommt, fällt weg: eingebettete Zusatzbilder (MPF,
+ * mit eigenem EXIF), das Video eines „Motion Photo“, Anhänge von Kamera-Apps. Bilddaten zwischen den Segmenten
+ * (nach jedem SOS, auch bei progressiven JPEGs mit mehreren Scans) bleiben Byte für Byte.
+ */
 function stripJpeg(data: Uint8Array): Uint8Array | null {
   if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) return null
   const parts: Uint8Array[] = [data.subarray(0, 2)]
   let at = 2
-  while (at < data.length) {
-    if (data[at] !== 0xff) return null
+  for (;;) {
+    if (at + 1 >= data.length || data[at] !== 0xff) return null
     // Füllbytes 0xFF vor einem Marker sind erlaubt.
     let markerAt = at
     while (markerAt + 1 < data.length && data[markerAt + 1] === 0xff) markerAt++
     if (markerAt + 1 >= data.length) return null
     const marker = data[markerAt + 1]
-    if (marker === 0xd9) { // EOI: Ende, auch angehängte Daten bleiben
-      parts.push(data.subarray(at))
+    if (marker === 0xd9) { // EOI: Ende des Hauptbilds
+      parts.push(data.subarray(at, markerAt + 2))
       return concat(parts)
     }
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { // ohne Länge
@@ -52,14 +63,24 @@ function stripJpeg(data: Uint8Array): Uint8Array | null {
     if (length < 2) return null
     const end = markerAt + 2 + length
     if (end > data.length) return null
-    if (marker === 0xda) { // SOS: ab hier Bilddaten bis zum Ende, unverändert
-      parts.push(data.subarray(at))
-      return concat(parts)
-    }
-    if (!JPEG_DROP.has(marker)) parts.push(data.subarray(at, end))
+    const drop = JPEG_DROP.has(marker) || (marker === 0xe2 && length >= 6 && isMpf(data, markerAt + 4))
+    if (!drop) parts.push(data.subarray(at, end))
     at = end
+    if (marker === 0xda) { // SOS: Bilddaten bis zum nächsten echten Marker
+      let i = at
+      while (i + 1 < data.length) {
+        if (data[i] === 0xff) {
+          const next = data[i + 1]
+          if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) { i += 2; continue } // maskiertes 0xFF, Restart
+          if (next !== 0xff) break
+        }
+        i++
+      }
+      if (i + 1 >= data.length) return null
+      parts.push(data.subarray(at, i))
+      at = i
+    }
   }
-  return null
 }
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
@@ -78,10 +99,8 @@ function stripPng(data: Uint8Array): Uint8Array | null {
     if (end > data.length) return null
     if (!PNG_DROP.has(type)) parts.push(data.subarray(at, end))
     at = end
-    if (type === 'IEND') {
-      if (at < data.length) parts.push(data.subarray(at))
-      return concat(parts)
-    }
+    // Nach IEND fällt alles weg (angehängte Daten gehören nicht zum Bild).
+    if (type === 'IEND') return concat(parts)
   }
   return null
 }

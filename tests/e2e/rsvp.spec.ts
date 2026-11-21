@@ -4,7 +4,7 @@ import { manageToken } from '../../app/lib/booking-tokens'
 import {
   BASE_URL, captureAction, cookieOf, createAccount, createEventRecord, login, prisma, tablesLayout, uniqueEmail, uniqueIp, withField, openSettings, openSection } from './helpers'
 import { waitForMail } from './mail-server'
-import { TEST_RSVP_SECRET, placementsOf, setGuestList, waitForPlacements, type TestGuest } from './rsvp-server'
+import { registerGuest, setGuestStatus, TEST_RSVP_SECRET, placementsOf, setGuestList, waitForPlacements, type TestGuest } from './rsvp-server'
 
 // Phase 7: Anbindung an rsvp-app. A) Platzwahl über eine Zusage (Zugang RSVP): signierter Link, GET
 // ändert nichts, Buchung per POST, eine Buchung pro Zusage, Verwaltungslink mit fester Personenzahl,
@@ -33,6 +33,8 @@ async function rsvpEvent(options: { mode?: 'TABLE' | 'SEAT' | 'ASSIGNED'; layout
 type LinkOptions = { seatingEventId?: string; rsvpEventId?: string; aud?: string; ttlSeconds?: number; now?: Date; secret?: string }
 
 function seatLink(event: { id: string; rsvpEventId: string | null }, guest: TestGuest, options: LinkOptions = {}): string {
+  // rsvp-app stellt Links nur für gültige Zusagen aus - so meldet das Doppel sie auch auf die Rückfrage (Audit S-04).
+  registerGuest(options.rsvpEventId ?? event.rsvpEventId!, guest)
   const token = createMessage('seat-link', {
     aud: options.aud ?? SEATING_ORIGIN, seatingEventId: options.seatingEventId ?? event.id, rsvpEventId: options.rsvpEventId ?? event.rsvpEventId!, ...guest
   }, options.secret ?? TEST_RSVP_SECRET, { ttlSeconds: options.ttlSeconds, now: options.now })
@@ -44,6 +46,10 @@ async function webhook(page: Page, event: { id: string; rsvpEventId: string | nu
     aud: options.aud ?? SEATING_ORIGIN, seatingEventId: options.seatingEventId ?? event.id, rsvpEventId: options.rsvpEventId ?? event.rsvpEventId!,
     rsvpId: change.rsvpId, attending: change.attending, name: change.name ?? '', email: change.email ?? null, companions: change.companions ?? []
   }, options.secret ?? TEST_RSVP_SECRET, { now: options.now })
+  // Was rsvp-app meldet, antwortet es auch auf die Rückfrage vor dem Buchen.
+  if (options.secret === undefined && options.aud === undefined && options.seatingEventId === undefined && options.rsvpEventId === undefined) {
+    setGuestStatus(event.rsvpEventId!, change.rsvpId, { attending: change.attending, partySize: change.attending ? 1 + (change.companions ?? []).length : 0 })
+  }
   return page.request.post('/api/rsvp-webhook', { headers: { 'Content-Type': 'text/plain', 'x-forwarded-for': uniqueIp() }, data: body })
 }
 

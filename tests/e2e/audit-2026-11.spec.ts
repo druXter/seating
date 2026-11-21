@@ -8,7 +8,7 @@ import {
   uniqueEmail, uniqueIp, verifyLinkOf, withField
 } from './helpers'
 import { waitForMail } from './mail-server'
-import { TEST_RSVP_SECRET, type TestGuest } from './rsvp-server'
+import { registerGuest, TEST_RSVP_SECRET, type TestGuest } from './rsvp-server'
 
 // Sicherheitsprüfung November 2026 (docs/AUDIT-2026-11.md): Rechte, Abläufe und Routen gegen die laufende
 // Testinstanz. Kennung des Funds im Titel. Jeder Test beginnt mit einer Gegenprobe (der erlaubte Fall geht
@@ -77,6 +77,7 @@ async function rsvpEvent() {
 }
 
 function seatToken(event: { id: string; rsvpEventId: string | null }, guest: TestGuest, now = new Date()): string {
+  registerGuest(event.rsvpEventId!, guest)
   return createMessage('seat-link', { aud: SEATING_ORIGIN, seatingEventId: event.id, rsvpEventId: event.rsvpEventId!, ...guest }, TEST_RSVP_SECRET, { now })
 }
 
