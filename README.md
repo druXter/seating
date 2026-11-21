@@ -399,10 +399,11 @@ Events. Ältere Meldungen als die zuletzt angewandte (`iat`) werden ignoriert.
   derselben Adresse (vielleicht von jemand anderem eingetippt) sperren nicht, eine neue Anfrage **ersetzt** sie.
 * **Bestätigungsmail und Bestätigungsseite:** Die Mail an eine noch unbestätigte Adresse enthält keinen frei gewählten
   Text (keinen Namen). Die Seite hinter dem Link zeigt alles, was mit dem Klick gilt – auch Telefon und Anmerkung.
-* **Drosselung** (eigene Tabelle `BookingThrottle`): Reservieren 10 pro IP und 5 pro E-Mail je Stunde, Code-Eingabe 30
-  pro IP je 15 Minuten, erneut senden 3 pro Buchung und 10 pro IP je Stunde (die Antwort wartet den Versand nicht ab);
-  höchstens 3 gleichzeitig unbestätigte Reservierungen pro IP und Event, im Modus SEAT zusätzlich höchstens doppelt so
-  viele unbestätigte Plätze wie eine Buchung haben darf.
+* **Drosselung** (eigene Tabelle `BookingThrottle`): Reservieren 30 pro IP und 5 pro E-Mail je Stunde, Code-Eingabe 60
+  pro IP je 15 Minuten, erneut senden 3 pro Buchung und 20 pro IP je Stunde (die Antwort wartet den Versand nicht ab);
+  höchstens 8 gleichzeitig unbestätigte Reservierungen pro IP und Event, im Modus SEAT zusätzlich höchstens viermal so
+  viele unbestätigte Plätze wie eine Buchung haben darf. Pro IP bewusst großzügig: Hinter einer Adresse kann ein ganzes
+  Uni-WLAN stehen (bei IPv6 zählt das /64), und mehrere sollen dort gleichzeitig buchen können.
 * **Mailversand gescheitert:** Die Reservierung wird sofort wieder freigegeben – kein Tisch hängt an einer Mail, die nie
   ankommt. Jede Mail steht im `MailLog`, jede Änderung im `AuditLog` (angezeigt auf der Buchungsseite im Verwaltungsbereich).
 * **Ohne SMTP oder ohne Secrets** (je mindestens 32 Zeichen) ist das Buchen abgeschaltet – kein unsicherer Rückfall.

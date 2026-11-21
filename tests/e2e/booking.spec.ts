@@ -218,7 +218,7 @@ test('eine Buchung pro Adresse: Seite verrät nichts, Hinweis geht an die Adress
 })
 
 test('Obergrenze unbestätigter Reservierungen pro IP und Drosselung pro IP', async ({ page }) => {
-  const event = await openEvent({ capacities: [8, 8, 8, 8, 8, 8] })
+  const event = await openEvent({ capacities: Array(12).fill(8) })
   await page.goto(`/${event.slug}`)
   await fillReservation(page, 'Tisch 1', { email: uniqueEmail('ip0') })
   const ip = uniqueIp()
@@ -226,16 +226,16 @@ test('Obergrenze unbestätigter Reservierungen pro IP und Drosselung pro IP', as
   const action = await captureAction(page, () => page.getByRole('button', { name: 'Tisch reservieren' }).click())
   await expect(page.getByText('Tisch 1 ist bis')).toBeVisible()
 
-  // Zwei weitere von derselben IP gehen, die vierte nicht.
-  for (const table of ['t2', 't3']) expect(await (await replayAction(page, action, { unitKey: table, email: uniqueEmail('ip') }, ip)).text()).toContain('"pending"')
-  expect(await (await replayAction(page, action, { unitKey: 't4', email: uniqueEmail('ip') }, ip)).text()).toContain('mehrere unbestätigte Reservierungen')
+  // Sieben weitere von derselben IP gehen (mehrere Leute hinter einem Uni-WLAN), die neunte nicht.
+  for (const table of ['t2', 't3', 't4', 't5', 't6', 't7', 't8']) expect(await (await replayAction(page, action, { unitKey: table, email: uniqueEmail('ip') }, ip)).text()).toContain('"pending"')
+  expect(await (await replayAction(page, action, { unitKey: 't9', email: uniqueEmail('ip') }, ip)).text()).toContain('mehrere unbestätigte Reservierungen')
   // Positivkontrolle: von einer anderen IP klappt es.
-  expect(await (await replayAction(page, action, { unitKey: 't4', email: uniqueEmail('ip') })).text()).toContain('"pending"')
+  expect(await (await replayAction(page, action, { unitKey: 't9', email: uniqueEmail('ip') })).text()).toContain('"pending"')
 
-  // Drosselung: 10 Versuche pro IP und Stunde, der 11. wird gar nicht erst geprüft.
-  for (let i = 5; i <= 10; i++) await replayAction(page, action, { unitKey: 't5', email: uniqueEmail('drossel') }, ip)
-  expect(await (await replayAction(page, action, { unitKey: 't5', email: uniqueEmail('drossel') }, ip)).text()).toContain('Zu viele Versuche')
-  expect(await prisma.booking.count({ where: { eventId: event.id, allocations: { some: { unit: { key: 't5' } } } } })).toBe(0)
+  // Drosselung: 30 Versuche pro IP und Stunde, der 31. wird gar nicht erst geprüft.
+  for (let i = 10; i <= 30; i++) await replayAction(page, action, { unitKey: 't10', email: uniqueEmail('drossel') }, ip)
+  expect(await (await replayAction(page, action, { unitKey: 't10', email: uniqueEmail('drossel') }, ip)).text()).toContain('Zu viele Versuche')
+  expect(await prisma.booking.count({ where: { eventId: event.id, allocations: { some: { unit: { key: 't10' } } } } })).toBe(0)
 })
 
 test('Mailversand scheitert: nichts bleibt reserviert, Fehler im MailLog', async ({ page }) => {

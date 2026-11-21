@@ -235,8 +235,8 @@ Umgesetzt in Phase 3 (`app/lib/events/booking.ts`), mit diesen Festlegungen:
 
 * Standardwerte: `pendingTtlMinutes` 30 (5–1440), `selfEditHoursBefore` 24, `oneBookingPerEmail` an. Buchbar bis
   `bookingClosesAt` bzw. spätestens bis Beginn.
-* Drosselung (eigene Tabelle `BookingThrottle`): Reservieren 10/IP und 5/E-Mail je Stunde, Code 30/IP je 15 Minuten,
-  erneut senden 3/Buchung und 10/IP je Stunde; höchstens 3 gleichzeitig unbestätigte Reservierungen pro IP und Event
+* Drosselung (eigene Tabelle `BookingThrottle`): Reservieren 30/IP und 5/E-Mail je Stunde, Code 60/IP je 15 Minuten,
+  erneut senden 3/Buchung und 20/IP je Stunde; höchstens 8 gleichzeitig unbestätigte Reservierungen pro IP und Event
   (`Booking.pendingIpHash`, SHA-256 der IP, nur bis zur Bestätigung bzw. zum Verfall).
 * **Mailversand gescheitert:** Die Reservierung wird sofort freigegeben (`EXPIRED`), sonst hinge ein Tisch an einer Mail,
   die nie ankommt. Ohne SMTP oder ohne Secrets ist das Buchen ganz abgeschaltet.
@@ -686,6 +686,11 @@ Test-Setup im Repo; Seating ist das erste mit automatisierten Tests.
       vom Event. Vor jeder Buchung fragt Seating rsvp-app, ob die Zusage noch zählt und für wie viele
       (`guest-status-request`/`guest-status`); ohne Antwort wird nicht gebucht – lieber „gleich noch einmal“ als ein
       Platz ohne Zusage. rsvp-app schickt eine Adresse nur, wenn sie bewiesen ist (S-09 b).
-    * **Modus SEAT:** höchstens doppelt so viele unbestätigte Plätze je Anschluss, wie eine Buchung haben darf
-      (zusätzlich zu drei Reservierungen) – genug für einen zweiten Versuch nach einem Tippfehler.
+    * **Modus SEAT:** höchstens viermal so viele unbestätigte Plätze je Anschluss, wie eine Buchung haben darf
+      (zusätzlich zur Zahl der Reservierungen).
+    * **Grenzen je Anschluss großzügig (2026-11-21):** Hinter einer Adresse kann ein ganzes Uni-WLAN stehen (bei IPv6
+      zählt das /64). Deshalb 8 gleichzeitig unbestätigte Reservierungen statt 3, 30 Reservierungsversuche je Stunde
+      statt 10, Code 60 je 15 Minuten statt 30, erneut senden 20 je Stunde statt 10. Die Grenzen je Adresse und je
+      Buchung bleiben; was ein Anschluss halten kann, begrenzen die unbestätigten Reservierungen bzw. Plätze, und jede
+      verfällt nach `pendingTtlMinutes`.
     * **Hintergrundbilder** ohne EXIF/XMP/IPTC (ohne Neukodierung; die Ausrichtung aus EXIF geht mit verloren).

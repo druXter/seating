@@ -184,8 +184,8 @@ test('Beobachtung: im Modus SEAT zählt die Obergrenze je Anschluss auch Plätze
   const created = await createEventRecord(owner.id, { status: 'OPEN', layout })
   const event = await prisma.event.update({ where: { id: created.id }, data: { mode: 'SEAT', maxSeatsPerBooking: 2 } })
   const ip = uniqueIp()
-  // Schon zwei unbestätigte Plätze von diesem Anschluss (Obergrenze: 2 × 2 Plätze).
-  const earlier = await createBooking(event.id, ['blk1-r2-s5', 'blk1-r2-s6'], { status: 'PENDING', expiresAt: new Date(Date.now() + 20 * 60_000), partySize: 2 })
+  // Schon sechs unbestätigte Plätze von diesem Anschluss (Obergrenze: 4 × 2 Plätze).
+  const earlier = await createBooking(event.id, ['blk1-r2-s1', 'blk1-r2-s2', 'blk1-r2-s3', 'blk1-r2-s4', 'blk1-r2-s5', 'blk1-r2-s6'], { status: 'PENDING', expiresAt: new Date(Date.now() + 20 * 60_000), partySize: 6 })
   await prisma.booking.update({ where: { id: earlier.id }, data: { pendingIpHash: ipHash(ip) } })
 
   const reserveSeats = async (email: string) => {
@@ -199,10 +199,10 @@ test('Beobachtung: im Modus SEAT zählt die Obergrenze je Anschluss auch Plätze
     await page.getByRole('button', { name: 'Plätze reservieren' }).click()
   }
 
-  // Gegenprobe: zwei weitere Plätze gehen noch (4 von 4).
+  // Gegenprobe: zwei weitere Plätze gehen noch (8 von 8).
   await reserveSeats(uniqueEmail('sitz'))
   await expect(page.getByText('Wir haben eine Mail an')).toBeVisible()
-  // Zwei mehr nicht - obwohl es erst zwei Reservierungen sind (Grenze: drei).
+  // Zwei mehr nicht - obwohl es erst zwei Reservierungen sind (Grenze: acht).
   await reserveSeats(uniqueEmail('sitz'))
   await expect(page.getByText('Von deinem Anschluss aus gibt es schon mehrere unbestätigte Reservierungen.')).toBeVisible()
 })

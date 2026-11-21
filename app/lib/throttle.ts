@@ -137,11 +137,12 @@ export function passwordChangeRule(userId: string): ThrottleRule {
 
 /**
  * Öffentliche Buchung (docs/KONZEPT.md Abschnitt 4): Unbestätigte Reservierungen blockieren Tische
- * und lösen Mails aus - deshalb pro IP und pro E-Mail begrenzt.
+ * und lösen Mails aus - deshalb pro IP und pro E-Mail begrenzt. Pro IP großzügig: Hinter einer Adresse kann ein
+ * ganzes Uni-WLAN stehen; was Tische hält, begrenzt zusätzlich MAX_PENDING_PER_IP.
  */
 export function reserveRules(ip: string, email: string): ThrottleRule[] {
   return [
-    { scope: 'reserve:ip', identifier: ip, limit: 10, windowMs: 60 * MINUTE, table: 'booking' },
+    { scope: 'reserve:ip', identifier: ip, limit: 30, windowMs: 60 * MINUTE, table: 'booking' },
     { scope: 'reserve:email', identifier: email, limit: 5, windowMs: 60 * MINUTE, table: 'booking' }
   ]
 }
@@ -159,13 +160,13 @@ export function rsvpBookRules(ip: string, rsvpRef: string): ThrottleRule[] {
 
 /** Code-Eingabe: zusätzlich zu den 5 Versuchen pro Buchung (in der Buchung gezählt) pro IP. */
 export function codeRules(ip: string): ThrottleRule[] {
-  return [{ scope: 'code:ip', identifier: ip, limit: 30, windowMs: 15 * MINUTE, table: 'booking' }]
+  return [{ scope: 'code:ip', identifier: ip, limit: 60, windowMs: 15 * MINUTE, table: 'booking' }]
 }
 
 /** "Mail erneut senden" durch Buchende: pro IP und pro Buchung (jede Anfrage verschickt eine Mail). */
 export function resendRules(ip: string, bookingId: string): ThrottleRule[] {
   return [
-    { scope: 'resend:ip', identifier: ip, limit: 10, windowMs: 60 * MINUTE, table: 'booking' },
+    { scope: 'resend:ip', identifier: ip, limit: 20, windowMs: 60 * MINUTE, table: 'booking' },
     { scope: 'resend:booking', identifier: bookingId, limit: 3, windowMs: 60 * MINUTE, table: 'booking' }
   ]
 }

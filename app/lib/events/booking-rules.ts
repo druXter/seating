@@ -9,16 +9,19 @@ import { formSeatKeys } from './seat-rules'
 export const BOOKING_LIMITS = { name: 100, phone: 30, note: 500 } as const
 export const PENDING_TTL_RANGE = { min: 5, max: 24 * 60 } as const
 export const SELF_EDIT_HOURS_MAX = 24 * 14
-/** Höchstens so viele gleichzeitig unbestätigte Reservierungen pro IP (je Event). */
-export const MAX_PENDING_PER_IP = 3
+/**
+ * Höchstens so viele gleichzeitig unbestätigte Reservierungen pro Anschluss (je Event). Ein Anschluss kann ein ganzes
+ * Netz sein (Uni-WLAN, Mobilfunk hinter einer IPv4-Adresse, ein IPv6-/64 für viele Geräte) - wenn dort mehrere
+ * gleichzeitig buchen, soll das gehen. Wer bestätigt, zählt nicht mehr mit; nach der Frist verfällt der Rest.
+ */
+export const MAX_PENDING_PER_IP = 8
 
 /**
- * Modus SEAT: höchstens so viele unbestätigte Plätze pro Anschluss (je Event) - zwei volle Buchungen. Das reicht für
- * einen zweiten Versuch nach einem Tippfehler in der Adresse (derselbe Versuch mit derselben Adresse ersetzt den
- * ersten ohnehin, booking-tx.ts replaceUnconfirmed).
+ * Modus SEAT: höchstens so viele unbestätigte Plätze pro Anschluss (je Event) - vier volle Buchungen. Zusätzlich zur
+ * Zahl der Reservierungen, damit ein Anschluss nicht mit acht großen Reservierungen einen kleinen Saal hält.
  */
 export function pendingSeatsPerIp(event: { maxSeatsPerBooking: number }): number {
-  return 2 * event.maxSeatsPerBooking
+  return 4 * event.maxSeatsPerBooking
 }
 
 type EventWindow = {
