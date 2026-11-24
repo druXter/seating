@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
-    "next": "^16.4.3",
+    "next": "^16.4.6",
     "nodemailer": "^10.2.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
@@ -30,7 +30,7 @@
     "@types/react-dom": "^19",
     "@types/smtp-server": "^3.5.13",
     "eslint": "^9",
-    "eslint-config-next": "^16.4.3",
+    "eslint-config-next": "^16.4.6",
     "mailparser": "^3.9.28",
     "postcss": "^8.5.23",
     "prisma": "^6.19.3",
