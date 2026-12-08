@@ -17,6 +17,10 @@ const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
   port: parseInt(process.env.SMTP_PORT || '587'),
   secure: process.env.SMTP_PORT === '465',
+  // Name, mit dem sich die App beim SMTP-Server meldet (EHLO). Ohne ihn nimmt nodemailer im Container „[127.0.0.1]“, und
+  // das steht in der Received-Zeile jeder Mail - Spamfilter werten so etwas als unseriös. Der Hostname aus BASE_URL ist
+  // der echte Name der App; fehlt BASE_URL (etwa beim Build), bleibt es beim Standard.
+  name: URL.canParse(process.env.BASE_URL ?? '') ? new URL(process.env.BASE_URL ?? '').hostname : undefined,
   auth: {
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,

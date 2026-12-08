@@ -85,6 +85,7 @@ async function invite(email, role) {
     host: process.env.SMTP_HOST,
     port: parseInt(process.env.SMTP_PORT || '587'),
     secure: process.env.SMTP_PORT === '465',
+    name: new URL(base).hostname, // wie in app/lib/mail.ts: echter Name statt „[127.0.0.1]“ in der Received-Zeile
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
   });
   await transporter.sendMail({

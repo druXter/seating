@@ -105,7 +105,7 @@ node node_modules/suite-kit/bin/suite-keygen.js   # eigenes Schlüsselpaar, nur 
 | Seating | `SUITE_SIGNING_KEY=<privater Schlüssel>`, `SUITE_TRUSTED_APPS=https://rsvp.example.de`, `SUITE_IDPS=[{"issuer":"https://rsvp.example.de","label":"rsvp-app","autoProvision":false}]` |
 | rsvp-app | `https://plaetze.example.de` in `SUITE_IDPS` (und in `SUITE_TRUSTED_APPS`, wenn rsvp-app Anmeldungen für Seating bestätigen soll) |
 
-`BASE_URL` muss exakt die Adresse sein, unter der die anderen Tools Seating erreichen – sie ist die Kennung (`iss`/`aud`).
+`BASE_URL` muss exakt die Adresse sein, unter der die anderen Tools Seating erreichen – sie ist die Kennung (`iss`/`aud`). Ihr Hostname ist auch der Name, mit dem sich die App beim SMTP-Server meldet.
 Endpunkte: `/.well-known/suite-identity` (Discovery, ohne Schlüssel 404), `/api/suite/authorize` (Anbieter),
 `/api/suite/login` und `/api/suite/callback` (Empfänger), `/login/continue` (Zwischenseite, damit ein Login mitten im
 Anbieter-Ablauf per echtem Seitenwechsel weitergeht). Ohne `SUITE_*` gibt es weder Buttons noch Endpunkte – Seating
