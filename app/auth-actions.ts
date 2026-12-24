@@ -17,9 +17,9 @@ import {
   INVITE_LINK_COOKIE, SESSION_COOKIE, cookieOptions, createSession, destroySession, generateToken, hashToken, requireUser
 } from './lib/auth'
 import {
-  clearFailures, clientIp, loginRules, passwordChangeRule, refund, reserve, resetRules
+  clearFailures, clientIp, firstPasswordRule, loginRules, passwordChangeRule, refund, reserve, resetRules
 } from './lib/throttle'
-import { sendInviteEmail, sendPasswordResetEmail } from './lib/mail'
+import { sendInviteEmail, sendFirstPasswordEmail, sendPasswordResetEmail } from './lib/mail'
 import { AUTHORIZE_CONTINUE_PREFIX } from './lib/suite'
 
 const INVITE_VALID_MS = 7 * 24 * 60 * 60 * 1000
@@ -89,7 +89,8 @@ export async function logoutUser() {
  * Ausgenommen sind Admin-Konten: Wer ein Admin-Postfach übernimmt, soll dadurch nicht
  * automatisch volle Rechte bekommen - dort bleibt ein Reset nur per Server-Zugriff
  * (create-user.js) möglich, gleiche Regel wie in den anderen Tools. Rein föderierte Konten
- * haben kein Passwort und melden sich beim Anbieter an; sie bekommen keinen Reset-Link.
+ * haben kein Passwort und melden sich beim Anbieter an; sie bekommen keinen Reset-Link (ein erstes
+ * Passwort legen sie angemeldet fest, siehe requestFirstPassword).
  */
 export async function requestPasswordReset(formData: FormData) {
   const email = formString(formData, 'email', 254).toLowerCase()
@@ -174,6 +175,26 @@ export async function changePassword(formData: FormData) {
   await clearFailures([rule])
 
   redirect('/account?passwordChanged=1')
+}
+
+/**
+ * Erstes Passwort für ein Konto, das sich bisher nur über ein anderes Tool anmeldet - damit es auch hineinkommt, wenn
+ * das andere Tool ausfällt. Verlangt Sitzung UND Postfach (Einmal-Link an die Adresse des Kontos): Eine gekaperte
+ * Sitzung allein könnte sich sonst einen dauerhaften Zugang schaffen. Deshalb gilt das auch für Admins, die sonst
+ * keinen Link per Mail bekommen (requestPasswordReset). Festgelegt wird es in resetPassword.
+ */
+export async function requestFirstPassword() {
+  const user = await requireUser('/account')
+  if (user.hasPassword) redirect('/account')
+  if (!(await reserve([firstPasswordRule(user.id)]))) redirect('/account?error=linklimit')
+
+  const token = generateToken()
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { resetTokenHash: hashToken(token), resetTokenExpiresAt: new Date(Date.now() + RESET_VALID_MS) }
+  })
+  if (!(await sendFirstPasswordEmail(user.email, `${baseUrl()}/reset-password?token=${token}&invite=1`))) redirect('/account?error=nomail')
+  redirect('/account?passwordLink=1')
 }
 
 /**

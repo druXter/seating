@@ -44,8 +44,8 @@ export default async function ResetPasswordPage({
         {!valid || error === 'invalid' ? (
           <>
             <Notice tone="error">
-              Dieser Link ist ungültig oder abgelaufen. Fordere unter &quot;Passwort vergessen&quot; einen neuen an
-              oder bitte die einladende Person um eine neue Einladung.
+              Dieser Link ist ungültig oder abgelaufen. Einen neuen bekommst du unter &quot;Passwort vergessen&quot;,
+              angemeldet unter &quot;Mein Konto&quot; oder von der Person, die dich eingeladen hat.
             </Notice>
             <p className="text-sm">
               <Link href="/forgot-password" className="text-blue-700 dark:text-blue-300 hover:underline">Passwort vergessen</Link>

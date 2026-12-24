@@ -130,6 +130,11 @@ export function resetRules(ip: string, email: string): ThrottleRule[] {
   ]
 }
 
+/** Regel für den Link zum ersten Passwort (requestFirstPassword): je Konto - eine gekaperte Sitzung soll das Postfach nicht fluten. */
+export function firstPasswordRule(userId: string): ThrottleRule {
+  return { scope: 'firstpw:user', identifier: userId, limit: 3, windowMs: 60 * MINUTE }
+}
+
 /** Regel für die Passwort-Abfrage bei "Passwort ändern" (Schutz gegen eine gekaperte Sitzung). */
 export function passwordChangeRule(userId: string): ThrottleRule {
   return { scope: 'pwchange:user', identifier: userId, limit: 10, windowMs: LOGIN_WINDOW_MS }

@@ -66,7 +66,7 @@ export default function DatenschutzPage() {
             <li>dein Passwort ausschließlich als <strong>Hash</strong> (scrypt) - niemals im Klartext,</li>
             <li>
               deine Anmelde-Sitzungen (nur ein Hash des Sitzungs-Tokens und das Ablaufdatum, 30 Tage) sowie
-              Einmal-Links für Einladung und Passwort-Reset (ebenfalls nur als Hash, befristet).
+              Einmal-Links für Einladung, Passwort-Reset und erstes Passwort (ebenfalls nur als Hash, befristet).
             </li>
           </ul>
           <p className="mt-2">
@@ -90,7 +90,8 @@ export default function DatenschutzPage() {
             Namen und deiner Rolle</strong>. Dein Passwort und deine Sitzung werden nie übermittelt. Wir speichern zu
             einem verknüpften Konto nur, welches Tool es ist und die Konto-Kennung dort. Je nach Einstellung legen wir
             beim ersten Mal ein Konto (ohne Passwort) für dich an, oder du verknüpfst ein bestehendes Konto selbst unter
-            &quot;Mein Konto&quot;. Dort kannst du die Verknüpfung auch wieder entfernen. Ändert sich deine
+            &quot;Mein Konto&quot;. Dort kannst du die Verknüpfung auch wieder entfernen oder dir einen Link zuschicken
+            lassen, um ein eigenes Passwort festzulegen (dann kommst du auch ohne das andere Tool hinein). Ändert sich deine
             E-Mail-Adresse beim anderen Tool, übernehmen wir sie bei der nächsten Anmeldung, wenn dein Konto hier
             kein eigenes Passwort hat.
           </p>

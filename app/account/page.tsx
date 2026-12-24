@@ -2,10 +2,11 @@
 import { ConfirmForm, inputClass, labelClass, Notice, SubmitButton } from '../ui/kit'
 import { prisma } from '../lib/prisma'
 import { requireUser } from '../lib/auth'
+import { isMailConfigured } from '../lib/mail'
 import { MIN_PASSWORD_LENGTH } from '../lib/password'
 import { ROLE_LABELS } from '../lib/roles'
 import { getIdps, idpLabel, issuerLabel } from '../lib/suite'
-import { changePassword, unlinkIdentity } from '../auth-actions'
+import { changePassword, requestFirstPassword, unlinkIdentity } from '../auth-actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +15,8 @@ const ERRORS: Record<string, string> = {
   mismatch: 'Die beiden neuen Passwörter stimmen nicht überein.',
   weak: `Das neue Passwort ist zu schwach: mindestens ${MIN_PASSWORD_LENGTH} Zeichen, nicht zu naheliegend und nicht deine E-Mail-Adresse.`,
   locked: 'Zu viele Fehlversuche. Bitte warte etwa 15 Minuten.',
+  linklimit: 'Du hast schon mehrere Links angefordert. Bitte warte etwa eine Stunde.',
+  nomail: 'Die Mail konnte nicht verschickt werden. Bitte versuche es später erneut.',
   nopassword: 'Für dieses Konto ist kein Passwort hinterlegt - die Anmeldung läuft über ein anderes Tool.',
   lastlogin: 'Das ist deine einzige Anmeldemöglichkeit - ohne sie kämst du nicht mehr in dein Konto. Die Verknüpfung bleibt.',
   nochain: 'Dieses Konto wird über ein anderes Tool angemeldet und kann deshalb keine Anmeldung für weitere Tools bestätigen.',
@@ -27,10 +30,10 @@ const ERRORS: Record<string, string> = {
 export default async function AccountPage({
   searchParams
 }: {
-  searchParams: Promise<{ error?: string; passwordChanged?: string; linked?: string; unlinked?: string }>
+  searchParams: Promise<{ error?: string; passwordChanged?: string; passwordLink?: string; linked?: string; unlinked?: string }>
 }) {
   const user = await requireUser('/account')
-  const { error, passwordChanged, linked, unlinked } = await searchParams
+  const { error, passwordChanged, passwordLink, linked, unlinked } = await searchParams
 
   const identities = await prisma.externalIdentity.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'asc' } })
   const linkable = getIdps().filter(idp => !identities.some(i => i.issuer === idp.issuer))
@@ -41,6 +44,7 @@ export default async function AccountPage({
         <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 space-y-3">
           <h1 className="text-2xl font-semibold">Mein Konto</h1>
           {passwordChanged === '1' && <Notice tone="success">Passwort geändert. Andere Geräte wurden abgemeldet.</Notice>}
+          {passwordLink === '1' && <Notice tone="success">Link verschickt an {user.email}. Er gilt 1 Stunde.</Notice>}
           {linked === '1' && <Notice tone="success">Konto verknüpft.</Notice>}
           {unlinked === '1' && <Notice tone="success">Verknüpfung entfernt.</Notice>}
           {error && ERRORS[error] && <Notice tone="error">{ERRORS[error]}</Notice>}
@@ -53,6 +57,19 @@ export default async function AccountPage({
             <dd>{ROLE_LABELS[user.role]}</dd>
           </dl>
         </div>
+
+        {!user.hasPassword && isMailConfigured() && (
+          <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 space-y-3">
+            <h2 className="font-semibold">Eigenes Passwort festlegen</h2>
+            <p className="text-sm text-gray-600 dark:text-gray-400">
+              Du meldest dich hier bisher nur über ein anderes Tool an. Mit einem eigenen Passwort kommst du auch hinein,
+              wenn das andere Tool nicht erreichbar ist. Wir schicken dir dafür einen Link an {user.email}.
+            </p>
+            <form action={requestFirstPassword}>
+              <SubmitButton>Link zuschicken</SubmitButton>
+            </form>
+          </div>
+        )}
 
         {user.hasPassword && (
           <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 space-y-3">

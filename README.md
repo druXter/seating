@@ -94,6 +94,11 @@ bestehenden Sitzung; dort lässt sich eine Verknüpfung auch entfernen, außer s
 Ändert sich die Adresse beim anderen Tool, zieht Seating sie bei rein föderierten Konten beim nächsten Login nach.
 Die Kontoverwaltung zeigt, über welches Tool sich ein Konto anmeldet.
 
+**Erstes Passwort:** Wer sich nur über ein anderes Tool anmeldet, lässt sich unter „Mein Konto“ einen Einmal-Link an die
+eigene Adresse schicken (1 Stunde gültig, höchstens drei je Stunde) und kommt danach auch hinein, wenn das andere Tool
+ausfällt. Verlangt Sitzung **und** Postfach und gilt deshalb auch für Admins. Braucht SMTP
+(`tests/e2e/first-password.spec.ts`).
+
 Einrichten (Beispiel Seating `https://plaetze.example.de` und rsvp-app `https://rsvp.example.de`, gegenseitig):
 
 ```bash
