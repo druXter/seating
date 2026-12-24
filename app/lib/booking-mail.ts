@@ -232,6 +232,29 @@ export async function sendAlreadyBookedMail(event: MailEvent, existing: MailBook
   ])
 }
 
+export type MyLink = { title: string; when: string; waiting: boolean; link: string }
+
+/**
+ * „Meine Links zuschicken“ (app/lib/events/my-links.ts): alle Buchungen einer Adresse in einer Mail. Steht nicht im
+ * MailLog - der gehört zu je einer Veranstaltung, und deren Team geht die Anfrage nichts an.
+ */
+export async function sendMyLinksMail(to: string, links: readonly MyLink[]): Promise<boolean> {
+  const blocks: Block[] = [
+    { kind: 'p', text: 'Hier sind die persönlichen Links zu deinen kommenden Buchungen:' },
+    ...links.map((item): Block => ({
+      kind: 'box',
+      title: item.title,
+      blocks: [
+        { kind: 'p', text: item.waiting ? `${item.when} · Warteliste` : item.when },
+        { kind: 'button', label: item.waiting ? 'Eintrag ansehen' : 'Buchung ansehen oder ändern', href: item.link, fallback: false }
+      ]
+    })),
+    { kind: 'small', text: 'Du bekommst diese Mail, weil jemand auf unserer Startseite die Links zu dieser Adresse angefordert hat. Warst du das nicht, kannst du sie ignorieren. Die Links sind dein persönlicher Zugang – gib sie nicht weiter.' }
+  ]
+  const result = await sendMail(to, 'Deine Buchungen', renderText(blocks), renderHtml('Deine Buchungen', blocks))
+  return result.ok
+}
+
 /** Buchen ist nur mit Mailversand und gesetzten Secrets möglich - sonst kein unsicherer Rückfall. */
 export function bookingAvailable(): boolean {
   return isMailConfigured() && bookingSecretsConfigured()

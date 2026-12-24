@@ -251,7 +251,7 @@ export default function DatenschutzPage() {
             berechtigtes Interesse an der Sicherheit der Anwendung (Art. 6 Abs. 1 lit. f DSGVO).
           </p>
           <p className="mt-2">
-            <strong>Rechenaufgabe vor dem Absenden (Bot-Schutz):</strong> Bevor eine Reservierung oder ein Eintrag auf der Warteliste abgeschickt wird, löst dein
+            <strong>Rechenaufgabe vor dem Absenden (Bot-Schutz):</strong> Bevor eine Reservierung, ein Eintrag auf der Warteliste oder die Anfrage deiner Links abgeschickt wird, löst dein
             Browser im Hintergrund eine kleine Rechenaufgabe, die unser Server stellt und prüft. Das hält automatisierte
             Massen-Anfragen ab. Dabei werden keine Cookies gesetzt, keine Dienste Dritter eingebunden und keine Daten über
             dich gespeichert; der Server merkt sich nur für höchstens 10 Minuten, welche Aufgabe schon gelöst wurde. Ohne
@@ -269,7 +269,9 @@ export default function DatenschutzPage() {
             gebucht werden sollte, für die Warteliste die Bitte um Bestätigung, die Bestätigung deines Eintrags, ein Angebot
             für einen frei gewordenen Tisch und ggf. den Hinweis, dass das Angebot verfallen ist, sowie <strong>Rundmails der Veranstalter*innen</strong> zur Veranstaltung, für die
             du gebucht hast (z. B. geänderte Einlasszeiten). Antworten auf Buchungsmails gehen an die Veranstalter*innen, sofern sie
-            eine Antwortadresse hinterlegt haben. Werbung oder Newsletter gibt es nicht.
+            eine Antwortadresse hinterlegt haben. Gibst du auf der Startseite deine E-Mail-Adresse ein, schicken wir an sie
+            die persönlichen Links zu allen kommenden Buchungen; die Eingabe selbst speichern wir nicht, und die Seite
+            antwortet immer gleich. Werbung oder Newsletter gibt es nicht.
           </p>
         </div>
 

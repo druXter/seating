@@ -26,7 +26,7 @@ async function check(page: Page, paths: string[]) {
 
 test('Seiten für Gäste', async ({ page }) => {
   const event = await createEventRecord(null, { status: 'OPEN', title: 'Winterball' })
-  await check(page, [`/${event.slug}`, '/login', '/forgot-password', '/impressum', '/datenschutz'])
+  await check(page, ['/', `/${event.slug}`, '/login', '/forgot-password', '/impressum', '/datenschutz'])
 })
 
 test('Seiten der Verwaltung', async ({ page }) => {

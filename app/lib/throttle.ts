@@ -175,3 +175,11 @@ export function resendRules(ip: string, bookingId: string): ThrottleRule[] {
     { scope: 'resend:booking', identifier: bookingId, limit: 3, windowMs: 60 * MINUTE, table: 'booking' }
   ]
 }
+
+/** „Meine Links zuschicken“ auf der Startseite: pro IP großzügig (Uni-WLAN), pro Adresse streng (jede Anfrage kann eine Mail auslösen). */
+export function myLinksRules(ip: string, email: string): ThrottleRule[] {
+  return [
+    { scope: 'my-links:ip', identifier: ip, limit: 20, windowMs: 60 * MINUTE, table: 'booking' },
+    { scope: 'my-links:email', identifier: email, limit: 3, windowMs: 60 * MINUTE, table: 'booking' }
+  ]
+}

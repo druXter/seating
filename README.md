@@ -396,6 +396,11 @@ Events. Ältere Meldungen als die zuletzt angewandte (`iat`) werden ignoriert.
   Verwaltungslink = HMAC mit `MANAGE_LINK_SECRET` aus Buchungs-id und Version, nicht gespeichert, bei Schlüsselwechsel
   gilt `MANAGE_LINK_SECRET_PREVIOUS` weiter. Alle Vergleiche mit konstanter Laufzeit.
 * **Erneut senden** erzeugt neuen Link und Code, setzt die Versuche zurück, verlängert die Reservierung aber nicht.
+* **„Meine Links zuschicken“** (Idee Q17 der Suite, Startseite): Adresse eingeben, eine Mail mit den Verwaltungslinks
+  aller kommenden Buchungen, Angebote und bestätigten Wartelisten-Einträge bekommen. Bisherige Links gelten weiter.
+  Gleiche Antwort für bekannte und unbekannte Adressen, gesucht und verschickt wird erst danach
+  (`app/lib/events/my-links.ts`); die Mail steht nicht im `MailLog` einer Veranstaltung. Ohne SMTP oder Secrets fehlt
+  das Formular.
 * **Eine Buchung pro Adresse:** Gesperrt wird die Adresse nur durch das, was sie selbst bestätigt hat (Buchung, Angebot,
   bestätigter Eintrag auf der Warteliste). Hat sie schon gebucht, entsteht trotzdem eine Reservierung, die den Tisch bis
   zur Frist hält – als **Dublette**, die sich nicht bestätigen lässt; statt der Bestätigungsmail bekommt die Adresse
@@ -405,12 +410,13 @@ Events. Ältere Meldungen als die zuletzt angewandte (`iat`) werden ignoriert.
 * **Bestätigungsmail und Bestätigungsseite:** Die Mail an eine noch unbestätigte Adresse enthält keinen frei gewählten
   Text (keinen Namen). Die Seite hinter dem Link zeigt alles, was mit dem Klick gilt – auch Telefon und Anmerkung.
 * **Drosselung** (eigene Tabelle `BookingThrottle`): Reservieren 30 pro IP und 5 pro E-Mail je Stunde, Code-Eingabe 60
-  pro IP je 15 Minuten, erneut senden 3 pro Buchung und 20 pro IP je Stunde (die Antwort wartet den Versand nicht ab);
+  pro IP je 15 Minuten, erneut senden 3 pro Buchung und 20 pro IP je Stunde (die Antwort wartet den Versand nicht ab),
+  „Meine Links zuschicken“ 3 pro Adresse und 20 pro IP je Stunde;
   höchstens 8 gleichzeitig unbestätigte Reservierungen pro IP und Event, im Modus SEAT zusätzlich höchstens viermal so
   viele unbestätigte Plätze wie eine Buchung haben darf. Pro IP bewusst großzügig: Hinter einer Adresse kann ein ganzes
   Uni-WLAN stehen (bei IPv6 zählt das /64), und mehrere sollen dort gleichzeitig buchen können.
 * **Mailversand gescheitert:** Die Reservierung wird sofort wieder freigegeben – kein Tisch hängt an einer Mail, die nie
-  ankommt. Jede Mail steht im `MailLog`, jede Änderung im `AuditLog` (angezeigt auf der Buchungsseite im Verwaltungsbereich).
+  ankommt. Jede Mail zu einer Buchung steht im `MailLog`, jede Änderung im `AuditLog` (angezeigt auf der Buchungsseite im Verwaltungsbereich).
 * **Ohne SMTP oder ohne Secrets** (je mindestens 32 Zeichen) ist das Buchen abgeschaltet – kein unsicherer Rückfall.
 * **Absender** ist immer `SMTP_FROM` (pro Event frei wählbare Absender würden SPF/DMARC verletzen), pro Event gibt es ein
   Reply-To.
@@ -461,8 +467,8 @@ Adressen im Link) sind dort umgesetzt.
   Anfragen das Limit nicht umgehen. Keine dauerhafte Kontosperre. Gleiche Meldung und gleiche Rechenzeit für bekannte
   und unbekannte Adressen. „Passwort vergessen“ antwortet immer neutral und schickt höchstens 3 Mails pro Adresse und
   Stunde. Gespeichert werden nur SHA-256-Hashes von IP und E-Mail.
-* **Bot-Schutz:** Reservieren (Tische und Plätze) und Warteliste gehen nur mit gelöster Rechenaufgabe
-  (`ProofOfWork` aus `suite-kit/ui` im Formular, Prüfung mit `powError` in `app/[slug]/booking-actions.ts`, Aufgaben
+* **Bot-Schutz:** Reservieren (Tische und Plätze), Warteliste und „Meine Links zuschicken“ gehen nur mit gelöster Rechenaufgabe
+  (`ProofOfWork` aus `suite-kit/ui` im Formular, Prüfung mit `powError` in `app/[slug]/booking-actions.ts` bzw. `app/links-actions.ts`, Aufgaben
   unter `/api/suite/pow`). Der Browser rechnet im Hintergrund, meist bevor das Formular ausgefüllt ist; jede Lösung
   gilt einmal und höchstens 10 Minuten. Kein Drittanbieter, keine Cookies, keine neuen Variablen. Ohne JavaScript
   geht die Buchung deshalb nicht. Ergänzt die Drosselung, ersetzt sie nicht.
@@ -625,7 +631,7 @@ kompletter Ablauf per Link und per Code, GET bestätigt nicht, 5 falsche Codes s
 Verlängerung, Verfall, 8 gleichzeitige Anfragen auf einen Tisch, eine Buchung pro Adresse ohne Hinweis auf der Seite,
 Obergrenze und Drosselung pro IP, gescheiterter Mailversand, Regeln (Mindestbelegung, Zeitraum, erfundene Tische),
 Verwaltungslink (falscher Token, Rotation, Ändern, Tischwechsel auf belegten Tisch, Frist, Storno), `.ics` in den Mails,
-Löschfristen. Für die Buchungsverwaltung:
+alle Links über die Startseite (`my-links.spec.ts`), Löschfristen. Für die Buchungsverwaltung:
 * Liste, Filter, Suche, Links im Plan, CSV (Formel-Schutz, 404 ohne Zugriff).
 * Ändern mit Mail alt → neu und SEQUENCE, belegter Tisch, zu viele Personen, veralteter Stand, ohne Mail.
 * Interne Notiz nicht auf der Verwaltungsseite.
